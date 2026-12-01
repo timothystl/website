@@ -105,6 +105,12 @@ jobs:
       - name: Site worker
         run: node test/site-taps.test.mjs
 
+      # Short addresses that also forward longer addresses (/advent/dec-9):
+      # segment boundaries, path joining, query strings, and that the request
+      # can never choose the destination. Browserless, like the one above.
+      - name: Site short addresses
+        run: node test/site-short-address.test.mjs
+
       # The edge render — the published blocks put into the HTML as it is
       # served. Also browserless: HTMLRewriter is a Workers API that does not
       # exist in Node either, so the suite drives rewriteDocument() through a

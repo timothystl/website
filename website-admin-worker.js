@@ -1536,7 +1536,7 @@ export default {
     // homepage makes. The whole table is a handful of rows, so it is read
     // once into a Map; see MARKERS_SEEN above for why the memo is keyed on
     // env.DB and only ever set when no work ran.
-    const SCHEMA_VERSION = '2026-11-23-news-newsletter-group'; // news_items.newsletter_group.
+    const SCHEMA_VERSION = '2026-12-01-redirect-forward-subpaths'; // redirects.forward_subpaths.
     const markersOk = MARKERS_SEEN.get(env.DB) === SCHEMA_VERSION;
     const markers = new Map();
     if (!markersOk) {
@@ -1597,6 +1597,17 @@ export default {
     // market link, and because the two mistakes are not equal: wrongly
     // receipting a non-donation as tax-deductible is the more serious one.
     try { await env.DB.prepare("ALTER TABLE redirects ADD COLUMN give_kind TEXT NOT NULL DEFAULT 'payment'").run(); } catch (_) {}
+    // "Also forward longer addresses": /advent/dec-9 → <destination>/dec-9.
+    // Existing rows start OFF so no short address changes behavior on its own;
+    // the one exception is "advent", whose devotional site has a page for every
+    // day and declares timothystl.org/advent/<day> as each page's canonical
+    // address. That UPDATE runs only in the same breath as the ALTER that
+    // creates the column, so it happens once and never overrides a later
+    // choice made in the admin. New rows default ON in the form.
+    try {
+      await env.DB.prepare('ALTER TABLE redirects ADD COLUMN forward_subpaths INTEGER NOT NULL DEFAULT 0').run();
+      await env.DB.prepare("UPDATE redirects SET forward_subpaths = 1 WHERE path = 'advent' AND category != 'giving'").run();
+    } catch (_) {}
     // Giving tab: admin-editable amount tiers for give.timothystl.org (added 2026-07-27,
     // replacing the amounts/links that were previously hardcoded in the website repo's
     // give-landing.js). Blank url means "fall back to the base give_url setting" — same
@@ -4374,14 +4385,20 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
       // A hand-made redirect at the same path wins, so the office can always
       // override one without touching the taps screen.
       const [rows, taps] = await Promise.all([
-        env.DB.prepare('SELECT path, url, label FROM redirects WHERE active != 0 ORDER BY path').all(),
+        env.DB.prepare('SELECT path, url, label, forward_subpaths FROM redirects WHERE active != 0 ORDER BY path').all(),
         env.DB.prepare('SELECT id, name, destination FROM taps WHERE active != 0 ORDER BY id').all().catch(() => ({ results: [] })),
       ]);
       const byPath = new Map();
       for (const t of (taps.results || [])) {
         if (t.destination) byPath.set(`tap${t.id}`, { path: `tap${t.id}`, url: t.destination, label: t.name || `Tap ${t.id}` });
       }
-      for (const r of (rows.results || [])) byPath.set(r.path, r);
+      // `forward` tells the site worker this entry also takes longer addresses
+      // (/advent/dec-9). Sent only when true, so the payload for every other
+      // entry is exactly what it was.
+      for (const r of (rows.results || [])) {
+        const { forward_subpaths, ...row } = r;
+        byPath.set(r.path, forward_subpaths ? { ...row, forward: true } : row);
+      }
       return new Response(JSON.stringify({ redirects: [...byPath.values()] }), {
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' }
       });
@@ -7195,6 +7212,9 @@ ${sidebarShell('link-cards', currentUser, `<a href="/link-cards">← Taps &amp; 
       // Anything but an explicit 'gift' is a payment. Defaulting the other way
       // would let a typo put a non-donation on somebody's tax statement.
       const rGiveKind = form.get('give_kind') === 'gift' ? 'gift' : 'payment';
+      // Same toggle convention as `active`. Giving links never forward longer
+      // addresses: their form does not post the field, so this is always 0.
+      const rForward = rCategory !== 'giving' && form.getAll('forward_subpaths').includes('1') ? 1 : 0;
       const redirectBackTo = rCategory === 'giving' ? '/giving' : '/redirects';
       if (!hasPermission(currentUser, rCategory === 'giving' ? 'giving_manage' : 'settings_manage')) {
         return new Response('Access denied.', { status: 403 });
@@ -7205,7 +7225,7 @@ ${sidebarShell('link-cards', currentUser, `<a href="/link-cards">← Taps &amp; 
       if (parsedProtocol !== 'http:' && parsedProtocol !== 'https:') {
         return new Response('', { status: 302, headers: { Location: redirectBackTo + '?msg=redirect-error' } });
       }
-      await env.DB.prepare('INSERT OR REPLACE INTO redirects (path, url, label, category, active, give_kind) VALUES (?, ?, ?, ?, ?, ?)').bind(rPath, rUrl, rLabel, rCategory, rActive, rGiveKind).run();
+      await env.DB.prepare('INSERT OR REPLACE INTO redirects (path, url, label, category, active, give_kind, forward_subpaths) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(rPath, rUrl, rLabel, rCategory, rActive, rGiveKind, rForward).run();
       return new Response('', { status: 302, headers: { Location: redirectBackTo + '?msg=redirect-added' } });
     }
     if (path === '/redirects/update' && method === 'POST') {
@@ -7222,6 +7242,9 @@ ${sidebarShell('link-cards', currentUser, `<a href="/link-cards">← Taps &amp; 
       // Anything but an explicit 'gift' is a payment. Defaulting the other way
       // would let a typo put a non-donation on somebody's tax statement.
       const rGiveKind = form.get('give_kind') === 'gift' ? 'gift' : 'payment';
+      // Same toggle convention as `active`. Giving links never forward longer
+      // addresses: their form does not post the field, so this is always 0.
+      const rForward = rCategory !== 'giving' && form.getAll('forward_subpaths').includes('1') ? 1 : 0;
       const redirectBackTo = rCategory === 'giving' ? '/giving' : '/redirects';
       if (!hasPermission(currentUser, rCategory === 'giving' ? 'giving_manage' : 'settings_manage')) {
         return new Response('Access denied.', { status: 403 });
@@ -7235,7 +7258,7 @@ ${sidebarShell('link-cards', currentUser, `<a href="/link-cards">← Taps &amp; 
       if (rPath !== originalPath) {
         await env.DB.prepare('DELETE FROM redirects WHERE path = ?').bind(originalPath).run();
       }
-      await env.DB.prepare('INSERT OR REPLACE INTO redirects (path, url, label, category, active, give_kind) VALUES (?, ?, ?, ?, ?, ?)').bind(rPath, rUrl, rLabel, rCategory, rActive, rGiveKind).run();
+      await env.DB.prepare('INSERT OR REPLACE INTO redirects (path, url, label, category, active, give_kind, forward_subpaths) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(rPath, rUrl, rLabel, rCategory, rActive, rGiveKind, rForward).run();
       return new Response('', { status: 302, headers: { Location: redirectBackTo + '?msg=redirect-updated' } });
     }
     if (path.startsWith('/redirects/delete/') && method === 'POST') {
@@ -7466,7 +7489,7 @@ ${sidebarShell('subscribers', currentUser, `<a href="https://app.brevo.com" targ
     // because somebody did.
     if ((path === '/redirects' || path === '/redirects/new' || path.startsWith('/redirects/edit/')) && method === 'GET') {
       const [customRedirects, givingRedirects, autoRedirects, pageRows] = await Promise.all([
-        env.DB.prepare("SELECT path, url, label, category, active FROM redirects WHERE category != 'giving' ORDER BY path").all().catch(() => ({ results: [] })),
+        env.DB.prepare("SELECT path, url, label, category, active, forward_subpaths FROM redirects WHERE category != 'giving' ORDER BY path").all().catch(() => ({ results: [] })),
         env.DB.prepare("SELECT path, url, label, active FROM redirects WHERE category = 'giving' ORDER BY path").all().catch(() => ({ results: [] })),
         env.DB.prepare('SELECT from_slug, to_slug, created_at FROM page_redirects ORDER BY from_slug').all().catch(() => ({ results: [] })),
         env.DB.prepare("SELECT id, title, menu_label, slug, parent_id, status, short_link FROM pages WHERE status = 'published'").all().catch(() => ({ results: [] })),
@@ -7490,7 +7513,8 @@ ${sidebarShell('subscribers', currentUser, `<a href="https://app.brevo.com" targ
           filter: r.active ? 'hand-made' : 'off',
           search: `${r.path} ${r.url} ${r.label || ''}`.toLowerCase(),
           cells: [
-            primaryCell('/' + String(r.path).replace(/^\/+/, ''), r.label || 'No label'),
+            primaryCell('/' + String(r.path).replace(/^\/+/, ''),
+              (r.label || 'No label') + (r.forward_subpaths ? ' · Also forwards longer addresses' : '')),
             `<span title="${escapeHtml(r.url)}">${escapeHtml(short(r.url))}</span>`,
             'Hand-made',
             r.active ? statusPill('good', 'Redirecting') : statusPill('plain', 'Off'),
@@ -7561,7 +7585,7 @@ ${sidebarShell('subscribers', currentUser, `<a href="https://app.brevo.com" targ
       // a page, and the place to change them is that page.
       const editPath = path.startsWith('/redirects/edit/') ? decodeURIComponent(path.slice('/redirects/edit/'.length)) : '';
       const editing = editPath
-        ? await env.DB.prepare("SELECT path, url, label, active FROM redirects WHERE path = ? AND category != 'giving'").bind(editPath).first().catch(() => null)
+        ? await env.DB.prepare("SELECT path, url, label, active, forward_subpaths FROM redirects WHERE path = ? AND category != 'giving'").bind(editPath).first().catch(() => null)
         : null;
       const showDrawer = path === '/redirects/new' || !!editing;
 
@@ -7602,6 +7626,9 @@ ${sidebarShell('redirects', currentUser, '', await pageBadges())}
         hint: 'Only shown here, so the next person knows why it exists.' },
       { kind: 'toggle', name: 'active', label: 'Live on the site', value: editing ? !!editing.active : true,
         hint: 'Switched off, the address stops working and falls through to the 404 page. Nothing is deleted.' },
+      { kind: 'toggle', name: 'forward_subpaths', label: 'Also forward longer addresses (e.g. /advent/anything)',
+        value: editing ? !!editing.forward_subpaths : true,
+        hint: 'Anything after the short address is added to the end of the destination, so timothystl.org/advent/dec-9 goes to the dec-9 page on the destination site. Leave it off for an address that should only ever go to one place, like a tap tag.' },
     ],
   }) : ''}
 </div>`, 'Redirects');

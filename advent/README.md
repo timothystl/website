@@ -69,29 +69,15 @@ Add `?date=` to any address to see what a reader would see that day:
 - `timothy-advent.pages.dev/?date=2026-11-20`: before Advent
 - `timothy-advent.pages.dev/?date=2026-12-28`: after Christmas
 
-## The timothystl.org/advent redirect (set up once)
+## The timothystl.org/advent address
 
-Cloudflare dashboard → **timothystl.org** → **Rules** → **Redirect Rules** → **Create rule**:
+It is an ordinary short address in Website Admin → **Redirects**: short address `advent`, goes to
+`https://timothy-advent.pages.dev/`, with **Also forward longer addresses** switched on.
 
-- **Rule name:** Advent devotional
-- **If incoming requests match:** *Custom filter expression* → **Edit expression**, paste:
-
-  ```
-  (http.host in {"timothystl.org" "www.timothystl.org"} and (http.request.uri.path eq "/advent" or starts_with(http.request.uri.path, "/advent/")))
-  ```
-
-- **Then:** URL redirect, **Type:** *Dynamic*, **Expression:**
-
-  ```
-  wildcard_replace(http.request.uri.path, "/advent*", "https://timothy-advent.pages.dev${1}")
-  ```
-
-- **Status code:** 302. **Preserve query string:** on.
-- **Deploy.**
-
-Result: `timothystl.org/advent` → `timothy-advent.pages.dev`, and
-`timothystl.org/advent/dec-9` → `timothy-advent.pages.dev/dec-9`. Because it's a 302, you can
-later point the same printed QR codes somewhere else by editing the rule.
+Result: `timothystl.org/advent` → `timothy-advent.pages.dev/`, and
+`timothystl.org/advent/dec-9?x=1` → `timothy-advent.pages.dev/dec-9?x=1`. It is a temporary (302)
+forward, so you can later point the same printed QR codes somewhere else by editing the entry.
+Switching the entry's **Live on the site** off stops both the short and the longer addresses.
 
 Print `timothystl.org/advent` (not the pages.dev address) on QR codes and in emails.
 

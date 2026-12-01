@@ -10,8 +10,10 @@ Production has three Cloudflare Workers:
 
 Separately, the seasonal Advent devotional (`advent/`) is a static Cloudflare Pages project,
 `timothy-advent`, built from the booklet PDF and published by `.github/workflows/advent.yml`
-(not by the website release). `timothystl.org/advent*` reaches it through a zone Redirect Rule
-(302), which runs before the Site Worker. See [advent/README.md](../advent/README.md).
+(not by the website release). `timothystl.org/advent` and `/advent/<day>` reach it through the hand-made short address
+`advent` (302), which has "Also forward longer addresses" on: the Site Worker's
+`resolveShortAddress()` appends the rest of the path and the query string to the stored
+destination, matching whole path segments only. See [advent/README.md](../advent/README.md).
 
 Published page blocks are authoritative ([ADR 0002](adr/0002-published-blocks-are-authoritative.md)). The Site Worker edge-renders initial page bodies; client
 navigation uses the same published-block model. `/api/pages?chrome=1` returns global chrome and
