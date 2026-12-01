@@ -1082,7 +1082,7 @@ ${sidebarShell('news', currentUser, `<a href="/newsitems">← News &amp; Events<
 
     <div class="card">
       <div class="card-title">Word of Life &amp; LASM <span class="tag">Optional</span></div>
-      <div style="font-size:12px;color:var(--gray);margin-bottom:14px;">These appear side by side in the email — left half Word of Life, right half LASM. Leave either blank to omit it.</div>
+      <div style="font-size:12px;color:var(--gray);margin-bottom:14px;">These share one box in the email — Word of Life, then LASM. A long entry shows its first three headlines with a link to the rest. Leave either blank to omit it.</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
         <div class="form-group" style="margin:0;">
           <label>Word of Life</label>
@@ -2066,7 +2066,7 @@ ${sidebarShell('newsletter', currentUser, '', badges)}
     </div>
     <div class="card">
       <div class="card-title">Word of Life &amp; LASM <span class="tag">Optional</span></div>
-      <div style="font-size:12px;color:var(--gray);margin-bottom:14px;">These appear side by side in the email — left half Word of Life, right half LASM. Leave either blank to omit it.</div>
+      <div style="font-size:12px;color:var(--gray);margin-bottom:14px;">These share one box in the email — Word of Life, then LASM. A long entry shows its first three headlines with a link to the rest. Leave either blank to omit it.</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
         <div class="form-group" style="margin:0;">
           <label>Word of Life</label>
