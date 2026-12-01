@@ -147,7 +147,7 @@ export function normalizeSectionOrder(raw) {
 }
 
 // ── BUILD EMAIL HTML ─────────────────────────────────────────
-// Layout: header · 2/3 pastor note + 1/3 events · main news · secondary news · WOL+LASM · additional posts · footer
+// Layout: header · 2/3 pastor note + 1/3 events · main news · secondary news · WOL+LASM box · additional posts · footer
 // ── COMBINED NEWSLETTER ITEMS ───────────────────────────────────────────────
 // Posts that are really one occasion at several times — Thanksgiving Eve and
 // Thanksgiving Day, an Advent Wednesday's meal and service — share a
@@ -412,10 +412,11 @@ export function buildEmailHtml(subject, pastorNote, events, wolContent, lasmCont
 
   // ── WORD OF LIFE / LASM: HEADLINES WHEN IT RUNS LONG ──
   // These come in as several items, each a <p> opening with a bold headline.
-  // Six of them in full made the email a wall of text, so past a length the
-  // column shows just the headlines and links to the full issue on the
-  // website, where every item is printed in full.
+  // Past a length a ministry shows just its first few headlines and a link to
+  // the full issue on the website, where every item is printed in full. The
+  // cap keeps a busy week from becoming a long scroll on a phone.
   const MINISTRY_FULL_LIMIT = 600;
+  const MINISTRY_HEADLINE_LIMIT = 3;
   const fullIssueUrl = `https://timothystl.org/${newsletterId ? 'news/' + newsletterId : 'news'}`;
   function ministryDigest(html) {
     const text = String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
@@ -427,28 +428,34 @@ export function buildEmailHtml(subject, pastorNote, events, wolContent, lasmCont
       const h = m[2].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
       if (h) heads.push(h);
     }
-    const more = `<div style="margin-top:8px;"><a href="${esc(fullIssueUrl)}" style="font-size:12px;font-weight:700;color:#6B8F71;text-decoration:none;">Read all on our website</a></div>`;
-    if (heads.length < 2) return truncate(html, MINISTRY_FULL_LIMIT) + more;
+    const moreLink = (label) => `<div style="margin-top:6px;"><a href="${esc(fullIssueUrl)}" style="font-size:12px;font-weight:700;color:#6B8F71;text-decoration:none;">${label}</a></div>`;
+    if (heads.length < 2) return truncate(html, MINISTRY_FULL_LIMIT) + moreLink('Read all on our website');
     // Headline text was stripped of tags above, so it is re-escaped here
     // (entities like &amp; are decoded first so they are not doubled).
     const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;/g, '’').replace(/&mdash;/g, '—');
-    return `<ul style="margin:0;padding-left:18px;">${heads.map((h) => `<li style="margin:0 0 5px;">${esc(decode(h))}</li>`).join('')}</ul>${more}`;
+    const shown = heads.slice(0, MINISTRY_HEADLINE_LIMIT);
+    const hidden = heads.length - shown.length;
+    return `<ul style="margin:0;padding-left:18px;">${shown.map((h) => `<li style="margin:0 0 5px;">${esc(decode(h))}</li>`).join('')}</ul>`
+      + moreLink(hidden > 0 ? `+ ${hidden} more · Read all on our website` : 'Read all on our website');
   }
   wolContent = ministryDigest(wolContent);
   lasmContent = ministryDigest(lasmContent);
 
-  // WOL + LASM side by side — full width when only one is present
-  const ministryCol = (label, content, width) => `<td class="min-col" width="${width}" valign="top" style="background:#EEF5EF;border-left:3px solid #6B8F71;border-radius:0 6px 6px 0;padding:13px;">
-      <div style="font-family:'Source Sans 3',Arial,sans-serif;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#6B8F71;margin-bottom:7px;">${label}</div><div style="font-family:'Source Sans 3',Arial,sans-serif;font-size:13px;color:#1A1A2A;line-height:1.7;">${content}</div>
-    </td>`;
-  const ministryRowHtml = (wolContent || lasmContent) ? `
+  // WOL + LASM in one box, one ministry after the other. Two side-by-side
+  // boxes stacked on a phone, doubling the padding and headers; one box reads
+  // the same on every screen.
+  const ministryPart = (label, content, first) => `<div style="${first ? '' : 'margin-top:12px;padding-top:12px;border-top:1px solid #D3E3D6;'}">
+      <div style="font-family:'Source Sans 3',Arial,sans-serif;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#6B8F71;margin-bottom:6px;">${label}</div><div style="font-family:'Source Sans 3',Arial,sans-serif;font-size:13px;color:#1A1A2A;line-height:1.7;">${content}</div>
+    </div>`;
+  const ministryParts = [];
+  if (wolContent) ministryParts.push(ministryPart('Word of Life', wolContent, true));
+  if (lasmContent) ministryParts.push(ministryPart('LASM', lasmContent, !wolContent));
+  const ministryRowHtml = ministryParts.length ? `
 <tr><td style="padding-top:22px;border-top:1px solid #E7DFD1;">
   <div style="font-family:'Source Sans 3',Arial,sans-serif;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#6B8F71;margin-bottom:12px;">From our Ministry Partners</div>
-  <table width="100%" cellpadding="0" cellspacing="0"><tr>
-    ${wolContent && lasmContent
-      ? `${ministryCol('Word of Life', wolContent, '48%')}<td class="min-gap" width="4%"></td>${ministryCol('LASM', lasmContent, '48%')}`
-      : `${ministryCol(wolContent ? 'Word of Life' : 'LASM', wolContent || lasmContent, '100%')}`}
-  </tr></table>
+  <div class="min-box" style="background:#EEF5EF;border-left:3px solid #6B8F71;border-radius:0 6px 6px 0;padding:13px;">
+    ${ministryParts.join('')}
+  </div>
 </td></tr>` : '';
 
   // Tertiary note / CTA block
@@ -547,8 +554,6 @@ export function buildEmailHtml(subject, pastorNote, events, wolContent, lasmCont
   .pastor-col{display:block !important;width:100% !important;padding-right:0 !important;border-right:none !important;}
   .spacer-col{display:none !important;}
   .events-col{display:block !important;width:100% !important;margin-top:16px !important;}
-  .min-col{display:block !important;width:100% !important;margin-bottom:12px !important;}
-  .min-gap{display:none !important;}
 }
 img{max-width:100% !important;height:auto !important;}
 </style>

@@ -458,6 +458,14 @@ group('section order and ministry headlines');
   ok(!digest.includes('Details about this item.'), 'and not the full text');
   ok(digest.includes('Restaurant Fundraiser &amp; More</li>'), 'headline entities are not double-escaped');
   ok(digest.includes('https://timothystl.org/news/7') && digest.includes('Read all on our website'), 'with a link to the full issue');
+  const sixWol = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((h) => item('Item ' + h)).join('');
+  const capped = buildEmailHtml(...args(null, sixWol));
+  ok(capped.includes('Item Three</li>') && !capped.includes('Item Four'), 'a busy week shows only the first three headlines');
+  ok(capped.includes('+ 3 more · Read all on our website'), 'and says how many more are on the website');
+  ok(!digest.includes('more · Read all'), 'three headlines need no "more" count');
+  const both = buildEmailHtml('Weekly', '<p>Note</p>', [], '<p>WOL-ITEM</p>', '<p>LASM-ITEM</p>', '2026-11-16');
+  ok((both.match(/class="min-box"/g) || []).length === 1 && both.indexOf('WOL-ITEM') < both.indexOf('LASM-ITEM'), 'Word of Life and LASM share one box, one after the other');
+  ok(!both.includes('min-col'), 'no side-by-side columns to stack on a phone');
   const short = buildEmailHtml(...args(null, item('Just One').slice(0, 120) + '</p>'));
   ok(short.includes('Just One</strong>'), 'short content prints in full');
 }
