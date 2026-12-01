@@ -3506,6 +3506,87 @@ group('the NFC taps actually answer');
     'a hand-made redirect beats the tap');
 }
 
+group('a short address can also forward longer addresses');
+{
+  // /advent/dec-9 has to reach the Advent site's dec-9 page. The site worker
+  // does the matching; this is the admin half: the setting is stored, offered
+  // in the form, and handed to the site through /api/redirects.
+  const { db, env } = await boot();
+  const { cookie } = signIn(db);
+  const api = async () => (await (await call(env, '/api/redirects', { fresh: true })).json()).redirects;
+
+  const blank = await (await call(env, '/redirects/new', { cookie })).text();
+  has(blank, 'Also forward longer addresses (e.g. /advent/anything)', 'the form offers the setting');
+  ok(/name="forward_subpaths"[^>]*value="1"[^>]*checked|checked[^>]*name="forward_subpaths"/.test(blank)
+    || /forward_subpaths[\s\S]{0,300}checked/.test(blank), 'and a new entry starts with it on');
+
+  await call(env, '/redirects/add', { cookie, method: 'POST', form: {
+    category: 'general', path: 'advent', url: 'https://timothy-advent.pages.dev/', label: 'Advent Devotions',
+    active: ['0', '1'], forward_subpaths: ['0', '1'] } });
+  await call(env, '/redirects/add', { cookie, method: 'POST', form: {
+    category: 'general', path: 'oneplace', url: 'https://example.org/only', label: 'One place',
+    active: ['0', '1'], forward_subpaths: '0' } });
+  eq(db.prepare("SELECT forward_subpaths f FROM redirects WHERE path='advent'").get().f, 1, 'switched on, it is stored on');
+  eq(db.prepare("SELECT forward_subpaths f FROM redirects WHERE path='oneplace'").get().f, 0, 'switched off, it is stored off');
+
+  let list = await api();
+  eq(list.find((r) => r.path === 'advent').forward, true, 'the site is told this entry forwards longer addresses');
+  ok(!('forward' in list.find((r) => r.path === 'oneplace')), 'and nothing changes for an entry that does not');
+  ok(!list.some((r) => 'forward_subpaths' in r), 'the column name itself is not leaked to the public list');
+
+  const edit = await (await call(env, '/redirects/edit/advent', { cookie })).text();
+  has(edit, 'Also forward longer addresses', 'the edit form shows it too');
+  const screen = await (await call(env, '/redirects', { cookie })).text();
+  has(screen, 'Also forwards longer addresses', 'and the list says which entries do');
+
+  // Turning it off from the edit form sticks.
+  await call(env, '/redirects/update', { cookie, method: 'POST', form: {
+    original_path: 'advent', category: 'general', path: 'advent', url: 'https://timothy-advent.pages.dev/',
+    label: 'Advent Devotions', active: ['0', '1'], forward_subpaths: '0' } });
+  list = await api();
+  ok(!('forward' in list.find((r) => r.path === 'advent')), 'switched off in the editor, the site stops forwarding');
+
+  // A giving link never forwards, whatever is posted.
+  await call(env, '/redirects/add', { cookie, method: 'POST', form: {
+    category: 'giving', path: 'vendorpay', url: 'https://example.org/pay', label: 'Vendor', active: '1', forward_subpaths: '1' } });
+  eq(db.prepare("SELECT forward_subpaths f FROM redirects WHERE path='vendorpay'").get().f, 0, 'giving links never forward');
+
+  // A turned-off entry is not in the public list at all, so neither its exact
+  // address nor a longer one resolves.
+  db.prepare("UPDATE redirects SET active=0, forward_subpaths=1 WHERE path='advent'").run();
+  ok(!(await api()).some((r) => r.path === 'advent'), 'a turned-off entry is not served, longer addresses included');
+}
+
+group('the upgrade turns forwarding on for advent only');
+{
+  // An existing database, as production has it before this release: the
+  // column does not exist yet and every row predates the setting.
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE redirects (path TEXT PRIMARY KEY, url TEXT NOT NULL, label TEXT,
+    category TEXT NOT NULL DEFAULT 'general', active INTEGER NOT NULL DEFAULT 1, give_kind TEXT NOT NULL DEFAULT 'payment')`);
+  const ins = db.prepare('INSERT INTO redirects (path, url, label, category, active) VALUES (?,?,?,?,?)');
+  ins.run('advent', 'https://timothy-advent.pages.dev/', 'Advent Devotions', 'general', 1);
+  ins.run('mdo', 'https://mdo.timothystl.org', "Mother's Day Out", 'general', 1);
+  ins.run('tap1', 'https://links.timothystl.org/', 'Tap1', 'general', 1);
+  ins.run('bolling', 'https://www.amazon.com/wishlist', '', 'general', 0);
+  const env = { DB: d1(db), IMAGES: { get: async () => null, put: async () => ({}), delete: async () => {} },
+    BREVO_API_KEY: 'test', BREVO_TEST_LIST_ID: '2' };
+  await call(env, '/login');
+  const rows = Object.fromEntries(db.prepare('SELECT path, forward_subpaths f FROM redirects').all().map((r) => [r.path, r.f]));
+  eq(rows.advent, 1, 'advent forwards longer addresses after the upgrade');
+  eq(rows.mdo, 0, 'mdo is unchanged');
+  eq(rows.tap1, 0, 'the tap tags are unchanged');
+  eq(rows.bolling, 0, 'a turned-off entry is unchanged');
+
+  // A later choice in the admin is never overridden by a re-run of the
+  // schema block.
+  db.prepare("UPDATE redirects SET forward_subpaths=0 WHERE path='advent'").run();
+  db.prepare("DELETE FROM _schema_version WHERE key='version'").run();
+  await call(env, '/login', { fresh: true });
+  eq(db.prepare("SELECT forward_subpaths f FROM redirects WHERE path='advent'").get().f, 0,
+    'switching advent off later sticks through the next schema run');
+}
+
 group('a link card can be a sign-up form');
 {
   // The newsletter sign-up form was hardcoded into the links page, so it showed

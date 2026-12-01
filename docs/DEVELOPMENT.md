@@ -18,6 +18,7 @@ for f in admin/*.js; do node --check "$f"; done          # syntax
 for f in admin/*.test.mjs; do node "$f"; done             # admin module unit suites
 node --experimental-loader ./test/html-loader.mjs test/admin-redesign.test.mjs
 node test/site-taps.test.mjs
+node test/site-short-address.test.mjs
 node test/site-edge-render.test.mjs
 node test/site-404.test.mjs
 node test/site-admin-timeout.test.mjs

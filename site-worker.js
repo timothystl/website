@@ -281,6 +281,66 @@ function isSafeRedirectUrl(value) {
   } catch { return false; }
 }
 
+// ── SHORT ADDRESSES ─────────────────────────────────────────────────────────
+// Where a hand-made short address sends this request, or null to fall through.
+//
+// An exact match (/advent, /advent/) goes to the stored address, as it always
+// has. An entry with `forward` set (the admin's "Also forward longer
+// addresses") also takes /advent/dec-9 and /advent/dec-9?x=1, appending the
+// rest of the path and the query string to the stored address. That is what
+// lets one entry carry the Advent devotional's 27 day links, whose own pages
+// declare timothystl.org/advent/<day> as their canonical address.
+//
+// ⚠ Whole path segments only: "advent" takes /advent/… and never /adventure.
+// ⚠ The request can only ADD to the end of the stored address. The result
+//   must keep the stored address's origin and path, or nothing is returned —
+//   so no typed address can ever choose where a visitor is sent.
+// The rest of the path is taken from the raw pathname, already percent-encoded
+// by the URL parser, so its case and encoding pass through untouched; only the
+// short address itself is compared case-insensitively.
+export function resolveShortAddress(redirects, pathname, search = '') {
+  const raw = String(pathname || '').replace(/^\//, '');
+  const lower = raw.toLowerCase();
+  const exactPath = lower.replace(/\/$/, '');
+  const list = Array.isArray(redirects) ? redirects : [];
+
+  const exact = list.find((r) => r && r.path === exactPath);
+  if (exact) {
+    if (!isSafeRedirectUrl(exact.url)) return null;
+    return { entry: exact, location: exact.forward ? forwardTo(exact.url, '', search) : exact.url };
+  }
+
+  // Longest short address first, so a more specific entry wins if one is ever
+  // added underneath another.
+  let best = null;
+  for (const r of list) {
+    if (!r || !r.forward || !r.path) continue;
+    if (lower.startsWith(r.path + '/') && (!best || r.path.length > best.path.length)) best = r;
+  }
+  if (!best || !isSafeRedirectUrl(best.url)) return null;
+  // ASCII in, ASCII out: the parsed pathname is percent-encoded, so lowercasing
+  // it cannot change its length and the offset is the same in both.
+  const rest = raw.slice(best.path.length + 1);
+  const location = forwardTo(best.url, rest, search);
+  return location ? { entry: best, location } : null;
+}
+
+function forwardTo(destination, rest, search) {
+  let base;
+  try { base = new URL(destination); } catch { return null; }
+  const out = new URL(base.href);
+  const tail = String(rest || '').replace(/^\/+/, '');
+  if (tail) out.pathname = base.pathname.replace(/\/+$/, '') + '/' + tail;
+  const extra = String(search || '').replace(/^\?/, '');
+  if (extra) out.search = base.search ? base.search + '&' + extra : '?' + extra;
+  // Belt and braces: whatever the tail held, the answer is still the stored
+  // site, under the stored path.
+  if (out.origin !== base.origin) return null;
+  const basePath = base.pathname.replace(/\/+$/, '');
+  if (out.pathname !== base.pathname && !out.pathname.startsWith(basePath + '/')) return null;
+  return isSafeRedirectUrl(out.href) ? out.href : null;
+}
+
 // ── THE PUBLISHED PAGES, RENDERED AT THE EDGE ───────────────────────────────
 // Dinger: "the old pages and content are always loading first and then current
 // content and layout display even on hard refresh."
@@ -927,15 +987,17 @@ export default {
       // like an asset skips straight through. (scheduler.html, the one
       // dotted path that ever redirected, is handled explicitly above.)
       if (!ASSET_FILE_RE.test(path)) {
-        const redirects = await getRedirects();
-        const match = redirects.find(r => r.path === path);
-        if (match && isSafeRedirectUrl(match.url)) {
+        // 302, not 301, so a printed QR code keeps working when the
+        // destination is re-pointed. See resolveShortAddress above for how
+        // /advent/dec-9 reaches the Advent site's own day page.
+        const match = resolveShortAddress(await getRedirects(), url.pathname, url.search);
+        if (match) {
           // Counted only once the tap has resolved to somewhere real, so a
           // mistyped /tap9 or a switched-off tag never shows up as a tap.
           recordTap(request, ctx, path);
           return new Response(null, {
             status: 302,
-            headers: { 'Location': match.url }
+            headers: { 'Location': match.location }
           });
         }
       }
