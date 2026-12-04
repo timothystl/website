@@ -1212,8 +1212,34 @@ async function loadNotices(slug) {
           '<div style="background:#FFF8E7;border:1px solid var(--honey);border-left:4px solid var(--amber);border-radius:var(--r-md);padding:20px 24px;margin-bottom:20px;" class="rich-content">' +
           fixImgUrls(n.body) + '</div></div>';
       }).join('');
+      tlcPlaceNotices(slug);
     }
   } catch(e) {}
+}
+
+// ⚠ A NOTICE IS NOT PART OF THE HARDCODED FALLBACK, and treating it as one is
+// what made every notice silently invisible on every published page: both
+// takeovers (edge and client) hid "every child of #page-x", and the notices
+// anchor is a child of #page-x. They now skip it (tlcIsLiveAnchor), and this
+// puts a filled notice where a visitor will see it — just under the page's
+// opening hero or photo banner, or at the very top when the page opens with
+// anything else. Called from both sides of the race (notices arriving, page
+// taking over), so whichever lands second places it.
+function tlcIsLiveAnchor(el) {
+  return !!(el && el.id && el.id.indexOf('notices-') === 0);
+}
+function tlcPlaceNotices(slug) {
+  var el = document.getElementById('notices-' + slug);
+  var host = document.getElementById(slug + '-blocks');
+  if (!el || !host || !el.innerHTML) return;
+  el.style.display = '';
+  var pageDiv = host.querySelector('.tlcb-page');
+  var first = pageDiv && pageDiv.firstElementChild;
+  if (first && /\btlcb--(hero|photobanner)\b/.test(first.className)) {
+    if (first.nextSibling !== el) pageDiv.insertBefore(el, first.nextSibling);
+  } else if (host.previousSibling !== el) {
+    host.parentNode.insertBefore(el, host);
+  }
 }
 
 var bibleClassesLoaded = false;
@@ -1860,6 +1886,7 @@ async function tlcMaybeTakeOverSitePage(id) {
     // loadSitePages() — so it still runs. It is fired, not awaited: nothing
     // about THIS page's own body is gated on it landing.
     loadSitePages();
+    tlcPlaceNotices(id);
     await tlcHydrateFeedsIfPresent(id, pre);
     return true;
   }
@@ -1873,6 +1900,7 @@ async function tlcMaybeTakeOverSitePage(id) {
   var html = await loadPageBody(id);
   if (!html || !tlcTakeOverPage(id, html)) return false;
   sitePageTakeover[id] = true;
+  tlcPlaceNotices(id);
   await tlcHydrateFeedsIfPresent(id, document.getElementById(id + '-blocks'));
   return true;
 }
@@ -1890,7 +1918,9 @@ function tlcTakeOverPage(slug, blocksHtml) {
   if (document.getElementById('tlcb-css')) markup = markup.replace(/<style id="tlcb-css">[\s\S]*?<\/style>/, '');
   var host = document.createElement('div');
   host.id = slug + '-blocks';
-  for (var i = 0; i < pageEl.children.length; i++) pageEl.children[i].style.display = 'none';
+  for (var i = 0; i < pageEl.children.length; i++) {
+    if (!tlcIsLiveAnchor(pageEl.children[i])) pageEl.children[i].style.display = 'none';
+  }
   pageEl.insertBefore(host, pageEl.firstChild);
   host.innerHTML = fixImgUrls(markup);
   tlcRunBlockScripts(host);

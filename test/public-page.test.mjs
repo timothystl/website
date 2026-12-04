@@ -64,6 +64,7 @@ async function computeEdgedHtml(rawHtml, pageId, blocksHtml) {
         pageEl.setAttribute('data-tlcb-edge', '1');
         Array.prototype.forEach.call(pageEl.children, (c) => {
           if (c === host) return;
+          if ((c.id || '').startsWith('notices-')) return; // live anchor, as in site-worker.js
           const prev = c.getAttribute('style') || '';
           c.setAttribute('style', prev ? prev + ';display:none' : 'display:none');
         });
@@ -453,15 +454,56 @@ console.log('\nan edge-rendered page is authoritative at first paint');
     return {
       edgeMarked: !!(pageEl && pageEl.getAttribute('data-tlcb-edge')),
       noticesAnchorPresent: hardcoded.some((c) => c.id === 'notices-news'),
-      nonBlockChildrenHidden: hardcoded.every((c) => getComputedStyle(c).display === 'none'),
+      noticesAnchorNotHidden: hardcoded.filter((c) => c.id === 'notices-news').every((c) => getComputedStyle(c).display !== 'none'),
+      nonBlockChildrenHidden: hardcoded.filter((c) => c.id !== 'notices-news').every((c) => getComputedStyle(c).display === 'none'),
       blockHostVisible: !!document.getElementById('news-blocks'),
     };
   });
   ok(state.edgeMarked, 'the edge marker is present at the very first paint');
   ok(state.noticesAnchorPresent, 'sanity: the unconditional notices anchor is still in the document');
-  ok(state.nonBlockChildrenHidden, 'and every non-block child is already display:none before any client script has run');
+  ok(state.nonBlockChildrenHidden, 'and every other non-block child is already display:none before any client script has run');
+  ok(state.noticesAnchorNotHidden, 'but the notices anchor is live content, not fallback, and is never hidden');
   ok(state.blockHostVisible, 'the real block host is already present at the very first paint');
   await ctx.close();
+}
+
+console.log('\na notice from admin \u2192 Notices shows on a published page, under its hero');
+{
+  // ⚠ THIS WAS LIVE AND SILENT FOR EVERY PAGE. Both takeovers hid "every
+  // child of #page-x", which included the notices anchor, so a notice the
+  // office saved showed as Live in the admin and appeared nowhere. Checked on
+  // both paths: the edge render (a direct visit) and the client takeover
+  // (the edge did not render the page).
+  const heroPage = '<div class="tlcb-page tlcb-page--home"><div class="tlcb tlcb--hero">HERO</div><div class="tlcb tlcb--text">BELOW</div></div>';
+  for (const edged of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.route('https://**', (route) => route.fulfill({ status: 200, body: '' }));
+    await page.route('https://admin.timothystl.org/**', (route) => {
+      const u = route.request().url();
+      const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
+      if (u.includes('/api/notices/home')) return json({ notices: [{ id: 1, label: 'x', body: '<p>CHRISTMAS EVE 5 PM</p>' }] });
+      if (u.includes('/api/notices/')) return json({ notices: [] });
+      if (u.includes('/api/pages')) return json({ pages: [{ id: 'home', slug: '/' }], menu: null, rendered: { home: heroPage }, redirects: {}, css: BLOCK_CSS });
+      return json({});
+    });
+    if (edged) nextEdgeBody = heroPage;
+    await page.goto(base + '/' + (edged ? '?edge=home' : ''), { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(900);
+    const label = edged ? 'edge-rendered: ' : 'client takeover: ';
+    eq(errors.length, 0, label + 'no page errors: ' + errors.join(' | '));
+    ok(await page.locator('#notices-home').isVisible(), label + 'the notice is visible on the homepage');
+    ok((await page.textContent('#notices-home')).includes('CHRISTMAS EVE 5 PM'), label + 'with the text the office wrote');
+    const order = await page.evaluate(() => {
+      const hero = document.querySelector('#page-home .tlcb--hero');
+      const n = document.getElementById('notices-home');
+      return hero && hero.nextElementSibling === n;
+    });
+    ok(order, label + 'and it sits directly under the hero, not at the bottom of the page');
+    await ctx.close();
+  }
 }
 
 console.log('\na block ships its own script, and both paths run it');

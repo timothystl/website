@@ -239,9 +239,9 @@ group('a published page takes over; an unpublished one does not');
   ok((await page.textContent('#page-worship')).includes('PUBLISHED WORSHIP COPY'), 'the published blocks render');
   eq(await page.locator('#page-worship .tlcb--hero').count(), 1, 'the banner is a block');
   eq(await page.locator('style#tlcb-css').count(), 1, 'the block stylesheet ships once');
-  // every hardcoded section on that page is stood down
+  // every hardcoded section on that page is stood down (the notices anchor is live content, not fallback)
   const visibleLegacy = await page.$$eval('#page-worship > *', (els) =>
-    els.filter((e) => !e.id.endsWith('-blocks') && e.style.display !== 'none').length);
+    els.filter((e) => !e.id.endsWith('-blocks') && !e.id.startsWith('notices-') && e.style.display !== 'none').length);
   eq(visibleLegacy, 0, 'the hardcoded sections are all stood down');
   // a page with nothing published is untouched — no takeover happens, so no
   // blocks appear. ⚠ Since Phase C there is no longer meaningful hardcoded
