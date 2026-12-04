@@ -747,6 +747,10 @@ export function rewriteDocument(res, { socialImage, pageId, blocksHtml, blockCss
       // and a page that is later re-rendered client-side expects them present.
       .on(sel + ' > *', {
         element(el) {
+          // The notices anchor is live content filled by the client, not
+          // fallback — hiding it is what made every notice invisible on every
+          // published page. It is empty (zero height) until notices arrive.
+          if ((el.getAttribute('id') || '').startsWith('notices-')) return;
           const prev = el.getAttribute('style') || '';
           el.setAttribute('style', prev ? prev + ';display:none' : 'display:none');
         },
