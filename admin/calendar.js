@@ -680,19 +680,57 @@ export async function fetchGoogleEvents(env, { ids, from, to, getToken, cats, in
   return { events: results.filter(Boolean).flat(), ok, reason: ok ? '' : 'partial' };
 }
 
+// ── THE GOOGLE "RENTALS" CALENDAR ───────────────────────────────────────────
+// The office also keeps rentals in the Google calendar named in
+// `gcal_calendar_id` (the one gym bookings are pushed to), and a rental typed
+// straight into it — not taken through the booking system — has no row in
+// gym_bookings. It is not one of the public calendars, so until this reader it
+// never reached /calendar at all.
+//
+// ⚠ IT IS READ ANONYMOUSLY, for the same reason readGymBookings is. A rental's
+// title in that calendar is the renter's name ("Jaxxon"), and its notes are
+// theirs too. Only the clock is kept; the entry says the gym is rented and
+// nothing else. Pushed bookings ("Gym Rental — <group>") are already dropped by
+// fetchGoogleEvents and served from the booking table instead. A same-time
+// duplicate of a booking collapses in dedupeEvents (same title, other source).
+//
+// ⚠ A FAILURE HERE IS QUIET. The public calendars still render, and a missing
+// rentals calendar must not flag the whole Google half as partly read.
+export async function readGoogleRentals(env, { from, to, getToken, calendarIds = [] }) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM site_settings WHERE key = 'gcal_calendar_id'").first();
+    const id = String((row && row.value) || '').trim();
+    if (!id || calendarIds.includes(id)) return [];
+    const got = await fetchGoogleEvents(env, { ids: [id], from, to, getToken });
+    if (!got.ok) console.warn('rentals_calendar_unread', { reason: got.reason });
+    return got.events.map(anonymousRental).filter(Boolean);
+  } catch (_) { return []; }
+}
+
+export function anonymousRental(ev) {
+  if (!ev || !ev.start) return null;
+  return {
+    id: `r:${String(ev.id || '').replace(/^g:/, '') || ev.start}`,
+    start: ev.start, end: ev.end || ev.start, allDay: !!ev.allDay,
+    title: BUILDING_IN_USE, location: BUILDING_ROOM, description: '',
+    category: 'facility', source: 'gcal',
+  };
+}
+
 // ── THE FEED ────────────────────────────────────────────────────────────────
 // Everything above, assembled. Returns the payload /api/calendar serves.
 export async function buildCalendarFeed(env, { from, to, getToken, calendarIds, cats }) {
   let linked=new Set();
   try{linked=new Set(((await env.DB.prepare("SELECT source_key FROM calendar_event_links WHERE state IN ('synced','cancelled','error')").all()).results||[]).map(l=>l.source_key));}catch(e){console.warn('Calendar link refresh unavailable');}
-  const [google, news, building, local, classes] = await Promise.all([
+  const [google, news, building, local, classes, rentals] = await Promise.all([
     fetchGoogleEvents(env, { ids: calendarIds, from, to, getToken, cats }),
     readNewsEvents(env, from, to, cats),
     readGymBookings(env, from, to),
     readLocalIntakeEvents(env, from, to, cats),
     readBibleClassEvents(env, from, to, cats),
+    readGoogleRentals(env, { from, to, getToken, calendarIds }),
   ]);
-  const merged = sortEvents(dedupeEvents(sortEvents(google.events.concat(news.filter(e=>!linked.has(e.id)), building, local.filter(e=>!linked.has(e.id)), classes))));
+  const merged = sortEvents(dedupeEvents(sortEvents(google.events.concat(news.filter(e=>!linked.has(e.id)), building, local.filter(e=>!linked.has(e.id)), classes, rentals))));
   // Trimmed to the requested window AFTER the merge, so an event that reaches
   // into the window from outside it is kept while one that only touched the
   // padding is not.

@@ -22,7 +22,7 @@ import {
   fetchGoogleEvents, buildCalendarFeed, readNewsEvents,
   normalizeClock, clockOnDay, newsEnd, icsEnd, parseFilterList, filterEvents, feedName,
   normalizeGymBooking, BUILDING_IN_USE, BUILDING_ROOM,
-  readLocalIntakeEvents, normalizeLocalIntakeEvent,
+  readLocalIntakeEvents, normalizeLocalIntakeEvent, readGoogleRentals,
   CALENDAR_PALETTE,
 } from './calendar.js';
 
@@ -386,6 +386,40 @@ atest('a database that will not answer costs the News half, not the whole feed',
   } finally { globalThis.fetch = realFetch; }
 });
 
+
+atest('a rental typed into the Google Rentals calendar reaches the feed, without the renter', async () => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(decodeURIComponent(String(url)));
+    const rentals = String(url).includes('rentals%40g');
+    return { ok: true, json: async () => ({ items: rentals ? [
+      { id: 'r1', summary: 'Jaxxon', description: 'call 555-0100', start: { dateTime: '2026-12-06T18:00:00-06:00' }, end: { dateTime: '2026-12-06T20:00:00-06:00' } },
+      { id: 'r2', summary: 'Gym Rental — Lions', start: { dateTime: '2026-12-08T17:00:00-06:00' }, end: { dateTime: '2026-12-08T19:00:00-06:00' } },
+    ] : [] }) };
+  };
+  const db = { prepare: (sql) => ({
+    first: async () => (/gcal_calendar_id/.test(sql) ? { value: 'rentals@g' } : null),
+    bind: () => ({ all: async () => ({ results: [] }) }),
+    all: async () => ({ results: [] }),
+  }) };
+  try {
+    const feed = await buildCalendarFeed({ DB: db }, { from: '2026-12-01', to: '2026-12-31', calendarIds: ['a@b'], getToken: async () => 'T' });
+    assert.ok(asked.some((u) => u.includes('rentals@g')), 'the rentals calendar is read');
+    const rented = feed.events.filter((e) => e.category === 'facility');
+    assert.equal(rented.length, 1, 'the pushed booking is still left to the booking table');
+    assert.equal(rented[0].title, BUILDING_IN_USE);
+    assert.equal(rented[0].start, '2026-12-06T18:00:00');
+    assert.equal(rented[0].end, '2026-12-06T20:00:00');
+    assert.equal(JSON.stringify(feed).includes('Jaxxon'), false, 'the renter is never named');
+    assert.equal(JSON.stringify(feed).includes('555'), false);
+    assert.equal(feed.sources.google, true, 'the rentals calendar does not count against the public ones');
+    // Already a public calendar: not read twice.
+    asked.length = 0;
+    assert.deepEqual(await readGoogleRentals({ DB: db }, { from: '2026-12-01', to: '2026-12-31', getToken: async () => 'T', calendarIds: ['rentals@g'] }), []);
+    assert.equal(asked.length, 0);
+  } finally { globalThis.fetch = realFetch; }
+});
 
 // ── A NEWS POST WITH A TIME ─────────────────────────────────────────────────
 // The column that ended the retyping. Before it, a News & Events record could
