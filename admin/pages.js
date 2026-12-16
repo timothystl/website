@@ -992,7 +992,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       const template = body.template === undefined ? row.template : templateOf(body.template).key;
       const inMenu = body.in_menu === undefined ? row.in_menu : (body.in_menu ? 1 : 0);
       const seo = cleanText(body.seo_description, 300);
-      // Only meaningful on sidebar/sectionside, but stored regardless of the
+      // Only meaningful on sidebar/sectionside/subside, but stored regardless of the
       // template in force at the moment — switching layout must not lose a
       // value chosen under the other one.
       const asideTop = body.aside_top === undefined ? (row.aside_top || 0) : snapSpace(body.aside_top);
