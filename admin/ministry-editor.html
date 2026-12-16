@@ -1630,13 +1630,50 @@ function pageTabReadOnly(m) {
 // them rather than left to be remembered.
 var SEO_MAX = 160;
 
+// The pages this one may be filed under. Mirrors canFileUnder() in
+// admin/pages.js, which the server enforces: up to three levels (Ministries ›
+// Word of Life › Teacher Wishlist), never under itself or anything beneath
+// it, and never so deep that its own subpages would go past three. The
+// current parent is always offered so a seeded deeper page still shows
+// where it sits. Each choice carries its full path so two pages with the
+// same name under different sections can be told apart.
+var MAX_PAGE_LEVELS = 3;
+function parentChoices(pageId, all) {
+  var byId = {};
+  all.forEach(function (p) { byId[p.id] = p; });
+  var chain = function (id) {
+    var out = [], seen = {}, p = byId[id];
+    while (p && !seen[p.id]) { seen[p.id] = true; out.unshift(p); p = p.parent_id ? byId[p.parent_id] : null; }
+    return out;
+  };
+  var height = function (id, seen) {
+    seen = seen || {};
+    if (seen[id]) return 0;
+    seen[id] = true;
+    var h = 0;
+    all.forEach(function (c) { if (c.parent_id === id) h = Math.max(h, 1 + height(c.id, seen)); });
+    return h;
+  };
+  var below = height(pageId);
+  var current = (byId[pageId] || {}).parent_id;
+  return all.filter(function (p) {
+    if (p.id === pageId) return false;
+    var c = chain(p.id);
+    if (p.id === current) return true;
+    if (c.some(function (a) { return a.id === pageId; })) return false;
+    return (c.length - 1) + 1 + below <= MAX_PAGE_LEVELS - 1;
+  }).map(function (p) {
+    return { id: p.id, title: p.title, path: chain(p.id).map(function (a) { return a.title; }).join(' \u203a ') };
+  });
+}
+
 function pageTabHtml() {
   var m = S.pageMeta || {};
   // A ministry leader edits their page's content, not the site's structure.
   // The fields still show what is true — they are just not theirs to change.
   if (S.role !== 'office') return pageTabReadOnly(m);
   var isHome = m.slug === '/';
-  var parents = (S.siblings || []).filter(function (p) { return !p.parent_id && p.id !== S.slug; });
+  var parents = parentChoices(S.slug, S.siblings || []);
   var desc = m.seo_description || '';
   var over = desc.length > SEO_MAX;
   var layouts = (S.config && S.config.templates) || [];
@@ -1645,7 +1682,7 @@ function pageTabHtml() {
     ' aria-pressed="' + (!m.parent_id ? 'true' : 'false') + '">Top level of the menu</button>' +
     parents.map(function (p) {
       return '<button type="button" class="ed-menu-opt" data-a="parent" data-v="' + esc(p.id) + '"' +
-        ' aria-pressed="' + (m.parent_id === p.id ? 'true' : 'false') + '">Under ' + esc(p.title) + '</button>';
+        ' aria-pressed="' + (m.parent_id === p.id ? 'true' : 'false') + '">Under ' + esc(p.path) + '</button>';
     }).join('');
 
   return '' +

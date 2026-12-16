@@ -2,7 +2,7 @@
 // No test framework (the repo has no build step or dev dependencies).
 import { orderPages, filterPages, pageStatus, menuTree, slugify, uniqueSlug, pageRename, PILLS,
          shortLinkFor, shortLinkClashes, withShortLinks, shortLinkRoutes,
-         outboundUrl, isOutbound, slugPath, canReseed } from './pages.js';
+         outboundUrl, isOutbound, slugPath, canReseed, canFileUnder, parentChoices } from './pages.js';
 import { newBlock, sanitizeBlocks } from './blocks.js';
 
 let pass = 0, fail = 0;
@@ -321,6 +321,36 @@ group('short links decorated onto a list');
   eq(out[0].shortLink, '/sermons', 'the link is attached to the row');
   ok(out[0].shortLinkClash, 'and so is the clash');
   eq(out[2].shortLinkClash, null, 'a clean row carries no clash');
+}
+
+
+// ── filing a page under another ──────────────────────────────────────────────
+// Three levels by hand: Ministries › Word of Life › Teacher Wishlist.
+group('filing a page under another');
+{
+  const site = [
+    row({ id: 'ministries', slug: '/ministries', sort: 50 }),
+    row({ id: 'wol', slug: '/wol', parent_id: 'ministries', sort: 80 }),
+    row({ id: 'wishlist', slug: '/wishlist', sort: 900 }),
+    row({ id: 'about', slug: '/about', sort: 10 }),
+    row({ id: 'staff', slug: '/about/staff', parent_id: 'about' }),
+  ];
+  ok(canFileUnder('wishlist', 'wol', site), 'a page can go under a page that is itself a subpage');
+  ok(canFileUnder('wishlist', 'ministries', site), 'and still under a top-level page');
+  ok(canFileUnder('wishlist', null, site), 'and back to the top level');
+
+  const placed = site.map((p) => p.id === 'wishlist' ? Object.assign({}, p, { parent_id: 'wol' }) : p);
+  ok(!canFileUnder('about', 'wishlist', placed), 'nothing goes a fourth level deep');
+  ok(!canFileUnder('ministries', 'about', placed), 'a page with two levels beneath it stays top level');
+  ok(canFileUnder('about', 'ministries', placed), 'a page with one level beneath it can go under a top-level page');
+  ok(!canFileUnder('about', 'wol', placed), 'but not under a subpage, which would push its children too deep');
+  ok(!canFileUnder('ministries', 'wol', placed), 'a page cannot go under its own subpage');
+  ok(!canFileUnder('wol', 'wol', placed), 'or under itself');
+  ok(!canFileUnder('wishlist', 'gone', placed), 'or under a page that does not exist');
+
+  eq(JSON.stringify(parentChoices('wishlist', site).map((p) => p.id)),
+    JSON.stringify(['ministries', 'wol', 'about', 'staff']),
+    'the wishlist is offered every top-level page and subpage, each followed by its own subpages');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
