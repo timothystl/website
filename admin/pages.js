@@ -99,9 +99,8 @@ export function pageStatus(p) {
 // levels deep (a menu can only be built that shallow), but a handful of pages
 // — the Christmas Market vendor application, filed under the Christmas
 // Market page, itself filed under Ministries — are a genuine third level,
-// created directly by their seed rather than through the Settings screen
-// (which refuses to let anyone file a page under another page that already
-// has a parent). A single-level walk left a page like that unplaced by
+// created directly by their seed (the Settings screen now allows three
+// levels by hand — see canFileUnder). A single-level walk left a page like that unplaced by
 // everything above, so it fell into the "anything orphaned still appears"
 // catch-all and rendered as if it had no parent at all — nowhere close to
 // where it actually lives in the tree. Recursing here means a page's real
@@ -152,6 +151,64 @@ export function canReseed(row) {
   const untouched = (row.updated_by || '') === 'migration';
   const neverPublished = row.published_blocks == null || String(row.published_blocks).trim() === '';
   return untouched && neverPublished;
+}
+
+// How deep the Settings screen lets a page be filed: a top-level page, a
+// page under it, and one more under that (Ministries › Word of Life ›
+// Teacher Wishlist). Seeded pages may already sit deeper (the Christmas
+// Market vendor application); they are left alone, but nobody can file a
+// page that deep by hand.
+export const MAX_PAGE_LEVELS = 3;
+
+// A page's level below the top (0 = top level), walked up its real parent
+// chain. `seen` guards a chain that loops back on itself.
+function levelOf(id, byId) {
+  let depth = 0;
+  const seen = new Set();
+  let p = byId.get(id);
+  while (p && p.parent_id && !seen.has(p.id)) {
+    seen.add(p.id);
+    p = byId.get(p.parent_id);
+    if (!p) break;
+    depth++;
+  }
+  return depth;
+}
+
+// How many levels of pages hang beneath this one (0 = none).
+function heightOf(id, all, seen = new Set()) {
+  if (seen.has(id)) return 0;
+  seen.add(id);
+  let h = 0;
+  for (const c of all) if (c.parent_id === id) h = Math.max(h, 1 + heightOf(c.id, all, seen));
+  return h;
+}
+
+function isWithin(id, ancestorId, byId) {
+  const seen = new Set();
+  let p = byId.get(id);
+  while (p && !seen.has(p.id)) {
+    if (p.id === ancestorId) return true;
+    seen.add(p.id);
+    p = p.parent_id ? byId.get(p.parent_id) : null;
+  }
+  return false;
+}
+
+// Whether `pageId` (with everything filed beneath it) may be filed under
+// `parentId`. Refuses a missing parent, the page itself or anything beneath
+// it (a loop), and any placement that would push the page or its own
+// children past MAX_PAGE_LEVELS.
+export function canFileUnder(pageId, parentId, all) {
+  if (!parentId) return true;
+  const byId = new Map(all.map((p) => [p.id, p]));
+  if (!byId.has(parentId) || isWithin(parentId, pageId, byId)) return false;
+  return levelOf(parentId, byId) + 1 + heightOf(pageId, all) <= MAX_PAGE_LEVELS - 1;
+}
+
+// Every page `pageId` may be filed under, in menu order.
+export function parentChoices(pageId, all) {
+  return orderPages(all).filter((p) => p.id !== pageId && canFileUnder(pageId, p.id, all));
 }
 
 // The public menu: two levels, in-menu only, published only.
@@ -925,13 +982,11 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         redirects = r.redirects;
       }
 
-      // Menu depth is two levels: a page with children of its own cannot be
-      // filed under another page, and nothing can be its own parent.
+      // Pages nest up to MAX_PAGE_LEVELS deep. A move that would loop or go
+      // deeper than that is refused and the page stays where it was; an
+      // untouched parent is kept as-is even if a seed placed it deeper.
       let parentId = body.parent_id === undefined ? row.parent_id : (body.parent_id || null);
-      if (parentId === row.id) parentId = row.parent_id;
-      const parent = parentId ? all.find((p) => p.id === parentId) : null;
-      if (parentId && (!parent || parent.parent_id)) parentId = null;
-      if (parentId && all.some((p) => p.parent_id === row.id)) parentId = null;
+      if (parentId !== row.parent_id && !canFileUnder(row.id, parentId, all)) parentId = row.parent_id;
 
       const owner = body.owner_username === undefined ? (row.owner_username || '') : cleanText(body.owner_username, 60);
       const template = body.template === undefined ? row.template : templateOf(body.template).key;
