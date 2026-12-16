@@ -1499,6 +1499,11 @@ export const TEMPLATES = [
   // choosing another is turning it off.
   { key: 'sectionside', label: 'Section with sidebar',
     hint: 'Banner, then blocks on the left with the pages beneath this one listed beside them, above the church details.' },
+  // The same, without the church details: a section whose sidebar is only
+  // its subpages, with no service times or address. Another layout rather
+  // than a toggle, for the reason given above.
+  { key: 'subside', label: 'Subpages sidebar',
+    hint: 'Banner, then blocks on the left with only the pages beneath this one listed beside them \u2014 no service times or address.' },
 ];
 
 export const templateOf = (key) => TEMPLATES.find((t) => t.key === key) || TEMPLATES[1];
@@ -6986,6 +6991,8 @@ function sidebarAside(ctx) {
   // The child list leads when the layout asks for it — somebody on a section
   // page is looking for the page beneath it, not for the office's phone number.
   const kids = ctx.withKids ? sidebarKids(ctx) : '';
+  // `subside` is the subpage list alone, with no service times or address.
+  const only = !!ctx.onlyKids;
   // ⚠ THE ASIDE HAS NO SPACING OF ITS OWN OTHERWISE. A block's own spaceAbove
   // can push the content column down without moving the aside beside it,
   // which is exactly the "sidebar starts too high" complaint this exists to
@@ -6995,6 +7002,7 @@ function sidebarAside(ctx) {
   // straight into a style attribute.
   const top = snapSpace(ctx.asideTop || 0);
   const style = top ? ` style="margin-top:${top}px"` : '';
+  if (only) return `<aside class="tlcb-side"${style}>${kids}</aside>`;
   if (kids || times || contact) return `<aside class="tlcb-side"${style}>${kids}${times}${contact}</aside>`;
   // Empty in the editor is a question, so answer it there; on the live page an
   // unfilled sidebar is just nothing.
@@ -7018,7 +7026,7 @@ function childList(ctx) {
   }).join('')}</div>`;
 }
 
-// wrapTemplate(template, inner, ctx) — the four page layouts.
+// wrapTemplate(template, inner, ctx) — the page layouts.
 //
 // `inner` may be the joined block HTML or the per-block array; passing the array
 // lets `sidebar` lift a leading banner out above the two columns, which is what
@@ -7068,9 +7076,9 @@ export function wrapTemplate(template, inner, ctx = {}) {
   const tail = (ctx.empty || '') + (key === 'section' ? childList(ctx) : '');
   const fonts = pageFontVars(ctx);
 
-  if (key === 'sidebar' || key === 'sectionside') {
+  if (key === 'sidebar' || key === 'sectionside' || key === 'subside') {
     const banner = leads && Array.isArray(inner) ? parts.shift() : '';
-    const side = sidebarAside({ ...ctx, withKids: key === 'sectionside' });
+    const side = sidebarAside({ ...ctx, withKids: key !== 'sidebar', onlyKids: key === 'subside' });
     return `<div class="${cls}"${fonts}>${banner}<div class="tlcb-layout">` +
       `<div class="tlcb-layout-main">${parts.join('')}</div>${side}</div>${tail}</div>`;
   }

@@ -1715,7 +1715,7 @@ function pageTabHtml() {
     // Only meaningful on the two layouts with an aside beside the content —
     // shown only there, not disabled-and-visible, so a page with no sidebar
     // never shows a control for one it doesn't have.
-    (m.template === 'sidebar' || m.template === 'sectionside' ? pageAsideStepper(m) : '') +
+    (m.template === 'sidebar' || m.template === 'sectionside' || m.template === 'subside' ? pageAsideStepper(m) : '') +
     '<div class="ed-sec ed-field ed-sec--rule">' +
       '<div class="ed-lab-row"><span class="ed-lab">Search summary</span>' +
         '<span class="ed-count' + (over ? ' is-over' : '') + '" id="edSeoCount">' + desc.length + ' / ' + SEO_MAX + '</span></div>' +
