@@ -1520,6 +1520,9 @@ function loadSitePages() {
       if (!d || !Array.isArray(d.pages)) return null;
       sitePagesData = d;
       if (d.css && !document.getElementById('tlcb-css')) document.head.insertAdjacentHTML('beforeend', d.css);
+      // Before the nav, so a menu item pointing at an editor-made page finds
+      // its div and becomes an in-site link.
+      tlcRegisterDynamicPages(d.pages);
       buildNav(d.pages, d.menu);
       buildFooterColumns(d.menu && d.menu.footerColumns);
       fillFooter(d.details);
@@ -2056,7 +2059,60 @@ var PAGE_META = {
 // an address is described once and cannot drift between them.
 var NESTED_PATHS = { values: '/about/values', marketvendors: '/christmasmarket/vendors',
   marketvendorsapply: '/christmasmarket/vendors/apply' };
+// Pages made in the page editor (ids like "page-62qiw1") live at the address
+// typed in the editor, not at "/<id>". They are added to NESTED_PATHS at run
+// time, as the page list arrives or from the div the edge put in the HTML —
+// see tlcRegisterDynamicPages() — so the literal above stays the mirror of
+// site-worker.js that its test compares.
 function tlcPathFor(id) { return id === 'home' ? '/' : (NESTED_PATHS[id] || '/' + id); }
+
+// ── PAGES MADE IN THE EDITOR ─────────────────────────────────────────────────
+// Every page the site was built with has a hardcoded <div id="page-<id>">, and
+// the router, the nav and the takeover all find a page by that div. A page
+// created new in the editor has none, so its address fell through to the 404
+// even when it was published. This gives each one an empty div (filled by the
+// usual takeover), its own address and its own title.
+var DYN_PAGE_ID = /^page-[a-z0-9]+$/;
+function tlcDynamicPageEl(id, slug) {
+  var el = document.getElementById('page-' + id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'page-' + id;
+    el.className = 'page';
+    var before = document.getElementById('page-404');
+    if (before && before.parentNode) before.parentNode.insertBefore(el, before);
+    else document.body.appendChild(el);
+  }
+  el.setAttribute('data-tlcb-slug', slug);
+  return el;
+}
+function tlcRegisterDynamicPages(pages) {
+  (pages || []).forEach(function (p) {
+    if (!p || !DYN_PAGE_ID.test(p.id || '') || !p.slug || p.slug.charAt(0) !== '/') return;
+    NESTED_PATHS[p.id] = p.slug;
+    tlcDynamicPageEl(p.id, p.slug);
+    PAGE_META[p.id] = {
+      title: (p.title || 'Timothy Lutheran Church') + ' \u2014 Timothy Lutheran Church',
+      desc: p.seo_description || PAGE_META['home'].desc,
+    };
+    var el = document.getElementById('page-' + p.id);
+    if (el && el.classList.contains('active')) updatePageMeta(p.id);
+  });
+}
+// The editor-made page, if any, that answers at this address. `path` has no
+// leading or trailing slash, as the router holds it.
+function tlcDynamicPageForPath(path) {
+  var want = '/' + String(path || '').toLowerCase();
+  var els = document.querySelectorAll('.page[data-tlcb-slug]');
+  for (var i = 0; i < els.length; i++) {
+    if ((els[i].getAttribute('data-tlcb-slug') || '').toLowerCase().replace(/\/+$/, '') === want) {
+      var id = els[i].id.slice('page-'.length);
+      NESTED_PATHS[id] = els[i].getAttribute('data-tlcb-slug');
+      return id;
+    }
+  }
+  return '';
+}
 
 function updatePageMeta(id) {
   var m = PAGE_META[id] || PAGE_META['home'];
@@ -3371,6 +3427,9 @@ renderFooterPartners();
     loadNewsletterDetail(nlDetailMatch[1]);
     return;
   }
+  // An editor-made page the edge already rendered into this HTML.
+  var dynId = path ? tlcDynamicPageForPath(path) : '';
+  if (dynId) { window.showPage(dynId, false); return; }
   if(path && document.getElementById('page-'+path)){
     window.showPage(path, false);
   } else if (path) {
@@ -3380,6 +3439,9 @@ renderFooterPartners();
     // 404 would throw away the address the visitor actually typed.
     var show404 = function () { window.showPage('404', false); history.replaceState({ page: '404' }, '', '/' + path); };
     loadSitePages().then(function (site) {
+      // An editor-made page, now registered from the page list.
+      var made = tlcDynamicPageForPath(path);
+      if (made) { window.showPage(made, false); return; }
       var moved = site && site.redirects && site.redirects['/' + path];
       if (moved) {
         var target = (site.pages || []).find(function (p) { return p.slug === moved; });
