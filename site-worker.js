@@ -562,6 +562,25 @@ export function pageIdForPath(data, pathname) {
   return '';
 }
 
+// ── PAGES MADE IN THE EDITOR ─────────────────────────────────────────────────
+// A page created new in the editor gets an id like "page-62qiw1", has no
+// hardcoded div in public/index.html, and lives at the address typed in the
+// editor (pages.slug). pageIdForPath() can never match it, so its address
+// used to fall through to the 404 even once published. This is the one place
+// the edge routes by slug, and only for those ids: a built-in page keeps its
+// id-derived address, as the note above requires. Mirrored client-side by
+// tlcRegisterDynamicPages() / tlcDynamicPageForPath().
+export const DYNAMIC_PAGE_ID = /^page-[a-z0-9]+$/;
+export function dynamicPageForPath(data, pathname) {
+  const want = (pathname.replace(/\/+$/, '') || '/').toLowerCase();
+  if (want === '/') return null;
+  for (const p of (data && data.pages) || []) {
+    if (p && DYNAMIC_PAGE_ID.test(p.id || '') && typeof p.slug === 'string'
+      && p.slug.replace(/\/+$/, '').toLowerCase() === want) return { id: p.id, slug: p.slug };
+  }
+  return null;
+}
+
 // One rewriter pass over the document: the social image, and the page's own
 // blocks. Two .transform() calls would be two passes over 220KB.
 //
@@ -643,7 +662,10 @@ export function menuNavHtml(pageData) {
     const id = item && item.kind === 'page' ? slugToId[item.href] : null;
     const style = extraStyle ? ' style="' + extraStyle + '"' : '';
     const klass = cls ? ' class="' + cls + '"' : '';
-    if (id && /^[a-z0-9_-]+$/i.test(id)) {
+    // An editor-made page has no div in the HTML until the client registers
+    // it, so the first paint links to its address; buildNav() turns it into a
+    // button once the page list lands.
+    if (id && /^[a-z0-9_-]+$/i.test(id) && !DYNAMIC_PAGE_ID.test(id)) {
       return '<button onclick="' + (mobile ? 'closeMobileNav(),' : '') + "showPage('" + id + "')\"" + klass + style + '>' + navEsc(item.label) + '</button>';
     }
     const href = String((item && item.href) || '#');
@@ -660,7 +682,7 @@ export function menuNavHtml(pageData) {
   return { desktop, mobile };
 }
 
-export function rewriteDocument(res, { socialImage, pageId, blocksHtml, blockCss, appearance, nav }) {
+export function rewriteDocument(res, { socialImage, pageId, blocksHtml, blockCss, appearance, nav, dynamicSlug }) {
   let rw = new HTMLRewriter();
   if (nav && nav.desktop) {
     rw = rw
@@ -727,7 +749,18 @@ export function rewriteDocument(res, { socialImage, pageId, blocksHtml, blockCss
         },
       });
   }
-  if (pageId && blocksHtml) {
+  // An editor-made page has no div to inject into, so the edge writes the
+  // whole thing, already rendered and marked the way the client's own
+  // takeover marks one, just before the 404 page. The client router finds it
+  // by data-tlcb-slug and shows it straight away.
+  if (pageId && blocksHtml && dynamicSlug && DYNAMIC_PAGE_ID.test(pageId)) {
+    rw = rw.on('#page-404', {
+      element(el) {
+        el.before('<div id="page-' + pageId + '" class="page" data-tlcb-edge="1" data-tlcb-slug="' + navEsc(dynamicSlug) + '">' +
+          '<div id="' + pageId + '-blocks">' + blocksHtml + '</div></div>', { html: true });
+      },
+    });
+  } else if (pageId && blocksHtml) {
     const sel = '#page-' + pageId;
     rw = rw
       .on(sel, {
@@ -1048,10 +1081,15 @@ export default {
       let blockCss = '';
       let appearance = null;
       let nav = null;
+      let dynamicSlug = '';
       try {
         const pageData = await pagesPromise;
         if (pageData) {
           pageId = pageIdForPath(pageData, url.pathname);
+          if (!pageId) {
+            const made = dynamicPageForPath(pageData, url.pathname);
+            if (made) { pageId = made.id; dynamicSlug = made.slug; }
+          }
           blocksHtml = (pageData.rendered && pageData.rendered[pageId]) || '';
           // Shipped once for the whole payload, so it is fetched from the same
           // place the client would have taken it from.
@@ -1066,7 +1104,7 @@ export default {
 
       if (socialImage || blocksHtml || appearance || nav) {
         return withAssetCaching(
-          rewriteDocument(assetRes, { socialImage, pageId, blocksHtml, blockCss, appearance, nav }),
+          rewriteDocument(assetRes, { socialImage, pageId, blocksHtml, blockCss, appearance, nav, dynamicSlug }),
           url.pathname,
         );
       }

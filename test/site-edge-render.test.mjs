@@ -12,7 +12,7 @@
 // blocks twice, an injection into the wrong page, or a page that stops working
 // because the admin was unreachable.
 import { readFileSync } from 'node:fs';
-import { pathForPageId, pageIdForPath, rewriteDocument, menuNavHtml, withAssetCaching, stripConditionalHeaders } from '../site-worker.js';
+import { pathForPageId, pageIdForPath, dynamicPageForPath, rewriteDocument, menuNavHtml, withAssetCaching, stripConditionalHeaders } from '../site-worker.js';
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; } else { fail++; console.error('  ✗ ' + msg); } };
@@ -32,6 +32,7 @@ function fakeElement() {
     setAttribute: (k, v) => attrs.set(k, v),
     prepend: (html) => added.push({ where: 'prepend', html }),
     append: (html) => added.push({ where: 'append', html }),
+    before: (html) => added.push({ where: 'before', html }),
     setInnerContent: (html, o) => added.push({ where: 'inner', html, asHtml: !!(o && o.html) }),
     attrs,
   };
@@ -344,6 +345,38 @@ group('a rewritten document cannot be revalidated against the stale asset ETag')
   ok(!stripped.headers.has('If-Modified-Since'), 'If-Modified-Since is gone');
   eq(stripped.url, req.url, 'the request still goes to the same place');
 }
+
+// ── pages made in the editor ─────────────────────────────────────────────────
+// A page created in the editor (id "page-xxxxxx") has no div in index.html and
+// lives at its typed address. It 404'd even when published.
+group('a page made in the editor answers at its own address');
+{
+  const data = { pages: [
+    { id: 'wol', slug: '/wol' },
+    { id: 'bees', slug: '/ministries/timothy-urban-beekeepers' },
+    { id: 'page-62qiw1', slug: '/wishlist' },
+  ] };
+  eq(pageIdForPath(data, '/wishlist'), '', 'the id-derived lookup still cannot see it');
+  eq(JSON.stringify(dynamicPageForPath(data, '/wishlist')), JSON.stringify({ id: 'page-62qiw1', slug: '/wishlist' }), 'the slug lookup finds it');
+  eq(JSON.stringify(dynamicPageForPath(data, '/Wishlist/')), JSON.stringify({ id: 'page-62qiw1', slug: '/wishlist' }), 'case and a trailing slash do not matter');
+  eq(dynamicPageForPath(data, '/ministries/timothy-urban-beekeepers'), null, 'a built-in page is never routed by its slug');
+  eq(dynamicPageForPath(data, '/'), null, 'and the homepage is never one');
+
+  const r = runRewrite({ pageId: 'page-62qiw1', blocksHtml: '<p>LIST</p>', blockCss: '<style id="tlcb-css"></style>', dynamicSlug: '/wishlist' });
+  ok(!r.selectors.includes('#page-page-62qiw1'), 'nothing tries to inject into a div that does not exist');
+  const el = r.fire('#page-404');
+  const html = el && el.added.find((a) => a.where === 'before');
+  ok(html && html.html.includes('id="page-page-62qiw1"') && html.html.includes('data-tlcb-slug="/wishlist"') && html.html.includes('data-tlcb-edge="1"'),
+    'the whole page is written in, marked as edge-rendered, with its address');
+  ok(html && html.html.includes('<div id="page-62qiw1-blocks"><p>LIST</p></div>'), 'holding the published blocks in the usual host');
+  ok(r.fire('head').added.some((a) => a.html.includes('tlcb-css')), 'and the block stylesheet ships with it');
+
+  const nav = menuNavHtml({ pages: data.pages, menu: { header: [{ kind: 'page', href: '/wishlist', label: 'Wishlist' }] } });
+  ok(nav.desktop.includes('href="/wishlist"') && !nav.desktop.includes("showPage('page-62qiw1')"), 'the first-paint menu links to it by address');
+}
+
+const idx = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+ok(idx.includes('var DYN_PAGE_ID = /^page-[a-z0-9]+$/;'), 'the client recognizes editor-made pages by the same id shape');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
