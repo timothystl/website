@@ -1,3 +1,5 @@
+import COMMUNICATIONS_HTML from './admin/communications.html';
+import { communications, PLAN_SCHEMA } from './admin/communications.js';
 import { signupEvents, signupResponse } from './admin/connect-signups.js';
 import {checkPublishedPages} from './admin/publication.js';
 import { revision } from './admin/publication.js';
@@ -1550,7 +1552,7 @@ export default {
     // homepage makes. The whole table is a handful of rows, so it is read
     // once into a Map; see MARKERS_SEEN above for why the memo is keyed on
     // env.DB and only ever set when no work ran.
-    const SCHEMA_VERSION = '2026-12-28-delivery';
+    const SCHEMA_VERSION = '2026-12-28-planner';
     const markersOk = MARKERS_SEEN.get(env.DB) === SCHEMA_VERSION;
     const markers = new Map();
     if (!markersOk) {
@@ -1565,6 +1567,7 @@ export default {
     // Init DB
     try { await env.DB.prepare(DB_INIT_NEWSLETTERS).run(); } catch (e) {}
     try { await env.DB.prepare(DB_INIT_EVENTS).run(); } catch (e) {}
+    await env.DB.prepare(PLAN_SCHEMA).run();
     await env.DB.prepare(CALENDAR_LINK_SCHEMA).run();
     await env.DB.prepare(CALENDAR_NEWS_LINK_INDEX).run();
     try { await env.DB.prepare(DB_INIT_EVENT_INTAKE).run(); } catch (e) {}
@@ -6416,6 +6419,9 @@ ${PAYROLL_HTML}`, 'Payroll');
       if (r) return r;
     }
 
+    if (path === '/communications') {
+      return communications(request, env, currentUser, url, await pageBadges(), COMMUNICATIONS_HTML);
+    }
     {
       const isWorkspace = path.startsWith('/calendar-workspace') || path.startsWith('/shared-content');
       if (isWorkspace) {

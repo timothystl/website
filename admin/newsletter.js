@@ -2608,7 +2608,7 @@ ${classesJs}
     });
 
     return html(`
-${sidebarShell('news', currentUser, `<a href="https://timothystl.org/news" target="_blank">View site</a>`, badges)}
+${sidebarShell('news', currentUser, `<a href="https://timothystl.org/news" target="_blank">View site</a> · <a href="/communications#announcements">Choose announcement Sundays</a>`, badges)}
 <div class="tlc-wrap">
 ${alertHtml ? `<div class="tlc-section" style="padding-bottom:0;">${alertHtml}</div>` : ''}
 ${renderListSection({
@@ -2741,7 +2741,7 @@ ${renderListSection({
         { key: 'publishing', label: 'Publishing', fields: [
         { kind: 'html', html: `<div class="tlc-field"><label class="tlc-label">Where it appears</label>
           <div class="tlc-choices">${box('ch_web', 'Website', on('web'))}${box('ch_email', 'Email newsletter', on('email'))}${box('ch_calendar', 'Church calendar only', on('calendar'))}${box('ch_bulletin', 'Bulletin', on('bulletin'))}${box('ch_social', 'Social media', on('social'))}</div>
-          <p class="tlc-hint">A dated post is on the calendar either way. <strong>Church calendar only</strong> keeps it off the news page.</p></div>` },
+          <p class="tlc-hint">Website or Church calendar includes dated posts on the calendar. Email and Bulletin mark availability. After saving, <a href="/communications${item ? '?post='+item.id : ''}#announcements">choose Sundays in the weekly planner</a>.</p></div>` },
         { kind: 'html', html: `<div class="tlc-field"><label class="tlc-label" for="fld-newsletter_group">Combine in the newsletter under</label><input type="text" id="fld-newsletter_group" name="newsletter_group" list="nl-groups" value="${escapeHtml(item ? (item.newsletter_group || '') : '')}" placeholder="e.g. Thanksgiving Worship"><datalist id="nl-groups">${newsGroups.map((g) => `<option value="${escapeHtml(g)}"></option>`).join('')}</datalist><p class="tlc-hint">Optional. Posts with the same name here show as one item in the newsletter, under that name, with each date and time listed. The calendar still shows each one separately at its own time.</p></div>` },
         { kind: 'row', fields: [
         { kind: 'date', name: 'publish_date', label: 'Publish date', value: item ? (item.publish_date || '') : today },

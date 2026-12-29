@@ -7399,6 +7399,64 @@ group('retiring a newsletter field does not erase old issues');
 }
 
 
+group('Weekly communications, publication choices and private calendar merges');
+{
+  const {db,env} = await boot();
+  const {cookie} = signIn(db,['news_edit'],'planner');
+  const other = signIn(db,['pages_edit'],'editor');
+  const path='/communications?week=2027-01-10';
+  const post = body=>callJson(env,'/communications',{cookie,body});
+  eq((await call(env,path,{cookie:other.cookie})).status,403,'only news editors may open the planner');
+  eq((await callJson(env,'/communications',{cookie:other.cookie,body:{}})).status,403,'same boundary on edits');
+  eq((await call(env,'/communications?week=2027-01-11',{cookie})).status,400,'rejects a Monday');
+  const a={kind:'announcement',revision:0,source:null,title:'First Sunday',body:'Family </script> & friends',dates:[
+    {day:'2027-01-24',email:false,print:true},{day:'2027-01-10',email:true,print:false}]};
+  const created=await (await post(a)).json();
+  eq(created.dates[0].day,'2027-01-10','sorts independent nonconsecutive Sundays');
+  eq(created.dates[1].print,true,'later bulletin selected');
+  eq(created.dates[1].email,false,'newsletter independent');
+  eq((await post({...a,dates:[a.dates[1],a.dates[1]]})).status,400,'refuses duplicate Sundays');
+  eq((await post({...a,dates:[{day:'2027-02-30',email:true,print:true}]})).status,400,'refuses invalid dates');
+  eq((await post({...created,title:'Updated'})).status,200,'edits one record');
+  eq((await post(created)).status,409,'a stale tab cannot silently overwrite Sundays');
+  const exc={kind:'exception',source:'g:first:weekly_1',revision:0,print:false,email:true};
+  const saved=await (await post(exc)).json();
+  eq((await post(exc)).status,409,'one override per event instance');
+  const wa=await (await call(env,path,{cookie})).text();
+  has(wa,'"complete":false','missing Google credentials yield an explicit warning');
+  lacks(wa,'Family </script>','announcement cannot close the script element');
+  const originalFetch=globalThis.fetch;
+  try {
+    env.GCAL_API_KEY='sample';
+    db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('calendar_google_ids','first,second')").run();
+    const hits=[];
+    globalThis.fetch=async input=>{
+      const url=new URL(input.url||input);
+      hits.push(url);
+      const first=url.pathname.includes('/first/');
+      const next=url.searchParams.has('pageToken');
+      const event=(id,summary,date)=>({id,summary,recurringEventId:'weekly',start:{date},end:{date}});
+      return Response.json({items:first
+        ? [next ? event('weekly_2','Second Sunday','2027-01-17') : event('weekly_1','First service','2027-01-10')]
+        : [event('weekly_1','Same id elsewhere','2027-01-16'),event('later','Outside both windows','2027-01-24')],
+        nextPageToken:first&&!next?'next':undefined});
+    };
+    const response=await call(env,path,{cookie});
+    eq(response.status,200,'planner loads');
+    has(response.headers.get('cache-control'),'no-store','private weekly plans never cached');
+    const text=await response.text();
+    has(text,'"thursday":"2027-01-07","saturday":"2027-01-16","end":"2027-01-23"','Thursday and both Saturday cutoffs');
+    has(text,'g:first:weekly_2','recurring dates and Google pagination');
+    has(text,'g:second:weekly_1','calendar id distinguishes instances');
+    has(text,'"recurring":true','recurring entries identified');
+    lacks(text,'Outside both windows','excludes following Sunday');
+    ok(hits.length>=3 && hits.every(u=>u.searchParams.get('singleEvents')==='true'),'Google expands recurring calendars');
+    eq(db.prepare('SELECT count(*) n FROM communication_plans').get().n,2,'two plan records only');
+    eq((await post({...saved,print:true})).status,200,'can restore excluded date');
+    eq(db.prepare('SELECT count(*) n FROM newsletters').get().n,0,'no campaign created');
+  } finally {globalThis.fetch=originalFetch;}
+}
+
 group('Ministry subpages, stable URLs and Connect rosters');
 {
   const {db,env} = await boot();
