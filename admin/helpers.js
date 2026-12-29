@@ -811,6 +811,7 @@ export function sidebarShell(activeTab, user, extraLinks = '', badges = {}, crum
   ].filter(Boolean).join('');
   const canDraft = hp('newsletter_edit') || hp('newsletter_approve');
   const emailItems = [
+    hp('news_edit') ? navItem('/communications', 'Weekly planner', activeTab === 'communications') : '',
     hp('news_edit') ? navItem('/newsitems', 'News &amp; Events', activeTab === 'news') : '',
     canDraft ? navItem('/newsletters', 'Newsletter', activeTab === 'newsletter', badge(b.newsletter, hp('newsletter_approve'), `${b.newsletter} newsletter(s) awaiting approval`)) : '',
     hp('notices_edit') ? navItem('/notices', 'Website notices', activeTab === 'notices') : '',
@@ -909,6 +910,7 @@ const TRAIL = {
   partners: { group: GROUPS.website, section: 'Partner ministries' },
   values: { group: GROUPS.website, section: 'Core values' },
   calcats: { group: GROUPS.events, section: 'Calendar categories' },
+  communications: { group: GROUPS.email, section: 'Weekly planner' },
   news: { group: GROUPS.email, section: 'News & Events' },
   sermons: { group: GROUPS.website, section: 'Sermons' },
   'christian-education': { group: GROUPS.website, section: 'Christian Education' },

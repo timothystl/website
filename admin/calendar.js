@@ -472,8 +472,11 @@ export function dedupeEvents(events) {
     // all-day chip. Written as "prefer the timed entry" rather than "Google
     // wins", so it still holds now that a third source exists.
     const timed = !rich.allDay ? rich : (!other.allDay ? other : rich);
+    const origin = kept.googleEventId ? kept : ev.googleEventId ? ev : null;
     out[hit] = {
       ...rich,
+      ...(origin ? { googleEventId:origin.googleEventId, googleCalendarId:origin.googleCalendarId,
+        recurringEventId:origin.recurringEventId } : {}),
       start: timed.start,
       end: timed.end,
       allDay: rich.allDay && other.allDay,
@@ -652,6 +655,21 @@ export async function fetchGoogleEvents(env, { ids, from, to, getToken, cats, in
       const res = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
       if (!res.ok) return null;
       const body = await res.json();
+      // Busy church calendars can span several Google result pages.
+      if (includeEditLinks) {
+        let tokenNext = body.nextPageToken;
+        const seen = new Set();
+        while (tokenNext) {
+          if (seen.has(tokenNext) || seen.size >= 10) return null;
+          seen.add(tokenNext);
+          const page = await fetch(url + '&pageToken=' + encodeURIComponent(tokenNext),
+            token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+          if (!page.ok) return null;
+          const more = await page.json();
+          body.items = (body.items || []).concat(more.items || []);
+          tokenNext = more.nextPageToken;
+        }
+      }
       // Operational readiness only: never log event content or account credentials.
       if(body.accessRole)console.info('calendar_access_role',{calendarId:id,role:body.accessRole});
       return (body.items || [])
@@ -719,15 +737,15 @@ export function anonymousRental(ev) {
 
 // ── THE FEED ────────────────────────────────────────────────────────────────
 // Everything above, assembled. Returns the payload /api/calendar serves.
-export async function buildCalendarFeed(env, { from, to, getToken, calendarIds, cats }) {
+export async function buildCalendarFeed(env, { from, to, getToken, calendarIds, cats, planning = false }) {
   let linked=new Set();
   try{linked=new Set(((await env.DB.prepare("SELECT source_key FROM calendar_event_links WHERE state IN ('synced','cancelled','error')").all()).results||[]).map(l=>l.source_key));}catch(e){console.warn('Calendar link refresh unavailable');}
   const [google, news, building, local, classes, rentals] = await Promise.all([
-    fetchGoogleEvents(env, { ids: calendarIds, from, to, getToken, cats }),
-    readNewsEvents(env, from, to, cats),
-    readGymBookings(env, from, to),
-    readLocalIntakeEvents(env, from, to, cats),
-    readBibleClassEvents(env, from, to, cats),
+    fetchGoogleEvents(env, { ids: calendarIds, from, to, getToken, cats, includeEditLinks: planning }),
+    readNewsEvents(env, from, to, cats, { strict: planning }),
+    readGymBookings(env, from, to, { strict: planning }),
+    readLocalIntakeEvents(env, from, to, cats, { strict: planning }),
+    readBibleClassEvents(env, from, to, cats, { strict: planning }),
     readGoogleRentals(env, { from, to, getToken, calendarIds }),
   ]);
   const merged = sortEvents(dedupeEvents(sortEvents(google.events.concat(news.filter(e=>!linked.has(e.id)), building, local.filter(e=>!linked.has(e.id)), classes, rentals))));

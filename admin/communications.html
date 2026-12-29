@@ -1,0 +1,350 @@
+<style>
+#weekly{width:100%;max-width:1230px;padding:clamp(15px,3vw,36px);margin:auto;color:#12243d;font:16px/1.45 'Source Sans 3',sans-serif}
+#weekly,#weekly *{box-sizing:border-box}
+#weekly :is(button,a,input,textarea,select){font:inherit}
+#weekly :is(button,a){cursor:pointer;color:#246582;font-weight:600}
+#weekly button,#weekly .action,#weekly :is(input,textarea,select):not([type=checkbox]){background:white;border:1px solid #ccd8df;border-radius:8px;padding:9px 13px;max-width:100%;color:inherit}
+#weekly button:hover,#weekly .action:hover{background:#edf4f6}
+#weekly .primary{background:#246582;color:white;border-color:#246582}
+#weekly .primary:hover{background:#194e67}
+#weekly button:disabled{opacity:.55;cursor:wait}
+#weekly input[type=checkbox]{accent-color:#246582;width:19px;height:19px;margin:0;vertical-align:middle;cursor:pointer}
+#weekly :is(h1,h2,h3,p){margin:0}
+#weekly h1,#weekly h2{font:600 clamp(23px,3vw,32px)/1.25 Lora,Georgia,serif}
+#weekly h2{font-size:21px}
+#weekly .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#weekly .between{justify-content:space-between}
+#weekly .muted,#weekly small{font-size:14px;color:#516678}
+#weekly .notice{padding:11px 15px;border-radius:8px;background:#fff2d9;color:#714500;margin:14px 0}
+#weekly nav{border-bottom:1px solid #c7d3dc;margin:22px 0 20px;display:flex;flex-wrap:wrap}
+#weekly nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:#506577;padding:11px 15px}
+#weekly nav [aria-current]{border-color:#246582;color:#164d6a}
+#weekly .sheet{border-radius:13px;background:white;border:1px solid #d8e1e5;padding:clamp(14px,2vw,24px);margin:16px 0;overflow-wrap:anywhere}
+#weekly .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+#weekly .pair .sheet{margin:0;border-top:4px solid #3a7f80}
+#weekly .pair .sheet:first-child{border-top-color:#2e7ea6}
+#weekly .num{font:600 27px Lora,Georgia,serif;display:block}
+#weekly .counts{display:flex;gap:clamp(12px,3vw,38px);margin:18px 0}
+#weekly .row{padding:13px 0;border-top:1px solid #e4eaed;display:flex;align-items:center;gap:12px}
+#weekly .row>div:first-child{flex:1;min-width:0}
+#weekly .line{color:#246582;border:0;padding:6px 4px}
+#weekly .day{padding:8px 10px;font-weight:700;background:#edf4f6;border-radius:6px;margin-top:17px}
+#weekly .tag{display:inline-block;border-radius:6px;padding:3px 7px;font-size:13px;background:#e5f3eb;color:#265f47}
+#weekly label{font-weight:600;letter-spacing:normal;text-transform:none;font-size:15px}
+#weekly input[type=date]{width:auto;flex:0 1 auto}
+#weekly input.wide,#weekly textarea.wide{font-size:16px;font-weight:400}
+#weekly .dates>div:first-child{z-index:1}
+#weekly .dates input{scroll-margin-top:45px}
+#weekly .dates>div{min-height:38px}
+#weekly .bar .prev,#weekly .bar .next{min-width:38px}
+#weekly .dates{overscroll-behavior:contain}
+#weekly .line{min-height:40px}
+#weekly :is(input,button,a):focus-visible{outline:3px solid #3e7bd1;outline-offset:2px}
+#weekly .check{padding:7px;font-size:14px;cursor:pointer}
+#weekly dialog{border:0;border-radius:14px;width:min(620px,96vw);max-height:92dvh;padding:22px;color:inherit;margin:auto}
+#weekly dialog form>.bar:last-child{position:sticky;bottom:-1px;padding:8px 0;background:white;border-top:1px solid #d8e1e5;z-index:2}
+#weekly dialog summary{cursor:pointer;padding:7px 0}
+#weekly dialog::backdrop{background:#12243d80}
+#weekly .wide{width:100%;margin:4px 0 12px}
+#weekly textarea{resize:vertical}
+#weekly .dates{max-height:34vh;overflow:auto;margin:10px 0}
+#weekly .dates>div{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;padding:5px;border-bottom:1px solid #edf1f3}
+#weekly .dates label{font-weight:400;display:flex;gap:6px;align-items:center;padding:5px;cursor:pointer}
+#weekly .dates>div:first-child{position:sticky;top:0;background:#edf4f6;font-size:14px}
+#weekly pre{white-space:pre-wrap;font:16px/1.55 'Source Sans 3',sans-serif}
+#weekly [role=alert]:not(:empty){color:#942f24;margin:10px 0}
+#weekly [role=status]:not(:empty){background:#e5f3eb;padding:10px;border-radius:8px}
+@media(max-width:760px){
+ #weekly .pair{grid-template-columns:1fr}
+ #weekly .row{flex-wrap:wrap;gap:5px}
+ #weekly .row>div:first-child{flex-basis:100%}
+ #weekly nav button{padding:10px 6px;font-size:14px}
+ #weekly .dates label{font-size:13px}
+ #weekly dialog{padding:13px;max-height:96dvh}
+ #weekly dialog .dates{max-height:26dvh}
+ #weekly dialog textarea.wide{height:75px}
+ #weekly dialog input[type=date]{font-size:14px;padding:8px 4px}
+ #weekly dialog .bar{gap:6px}
+ #weekly dialog label{font-size:14px}
+ #weekly dialog #summary{font-size:12px}
+ #weekly input[type=date]{min-width:0}
+}</style>
+<main id="weekly">
+    <header></header><nav aria-label="Weekly planner"></nav>
+    <div role="status"></div><div role="alert"></div><section></section>
+    <dialog aria-labelledby="editTitle"></dialog>
+    </main>
+<script>
+(function planner({week:w,events,items,news,complete,canDraft}) {
+  const root=document.getElementById('weekly'), $=s=>root.querySelector(s);
+  const pane=$('section'), dialog=$('dialog'), status=$('[role=status]'), error=$('[role=alert]');
+  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const date=day=>new Date(day+'T12:00:00Z');
+  const add=(day,n)=>new Date(date(day).getTime()+n*86400000).toISOString().slice(0,10);
+  const label=(day,extra={})=>date(day).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',...extra});
+  const long=day=>label(day,{weekday:'long',year:'numeric'});
+  const stamp=e=>e.allDay?'All day':new Date(e.start+'Z').toLocaleTimeString('en-US',{timeZone:'UTC',hour:'numeric',minute:'2-digit'});
+  const detail=e=>[stamp(e),e.title,e.location].filter(Boolean).join('  ·  ');
+  const tabs=['Overview','Calendar','Announcements','Newsletter','Bulletin'];
+  let tab=tabs.find(t=>t.toLowerCase()===location.hash.slice(1)) || tabs[0];
+  const announcements=()=>items.filter(i=>i.kind==='announcement');
+  const published=(a,channel)=>a.dates.some(r=>r.day===w.start && r[channel]);
+  const scheduled=channel=>announcements().filter(i=>published(i,channel));
+  const exception=e=>items.find(i=>i.kind==='exception'&&i.source===e.source);
+  const included=(e,channel)=>exception(e)?.[channel]!==false;
+  const calendar=channel=>events.filter(e=>included(e,channel)&&e.start.slice(0,10)<=(channel==='email'?w.end:w.saturday));
+  const sourceFor=n=>events.find(e=>e.news===n.source)?.source || n.source;
+  const linked=source=>announcements().find(i=>i.source===source);
+  const openTab=t=>{tab=t; history.replaceState(null,'','#'+tab.toLowerCase()); status.textContent='';draw();};
+  const jump=day=>{location.href='/communications?week='+day+'#'+tab.toLowerCase();};
+  const action=(type,text,cls='')=>`<button type="button" class="${cls}" data-action="${type}">${esc(text)}</button>`;
+  const range=channel=>label(w.start)+' – '+label(channel==='email'?w.end:w.saturday,{year:'numeric'});
+  const partial=complete?'':'Some calendars could not be read. Check Google Calendar before using these dates.';
+  $('header').innerHTML=`<div class="bar between"><h1>Weekly planner</h1>
+    <div class="bar"><a href="/calendar-workspace?date=${w.start}">Manage calendar</a>${action('new','+ Announcement','primary')}</div></div>
+    <div class="bar" style="margin-top:18px">${action('prev','←','prev')}<label for="week">Sunday</label>
+    <input id="week" type="date" min="2000-01-02" value="${w.start}">${action('next','→','next')}<a href="/communications">Upcoming Sunday</a></div>
+    ${partial?'<p class="notice">'+partial+'</p>':''}`;
+  $('.prev').setAttribute('aria-label','Previous Sunday');
+  $('.next').setAttribute('aria-label','Next Sunday');
+  $('#week').onchange=e=>{if(!e.target.value)return;
+    const day=e.target.value;
+    jump(add(day,-date(day).getUTCDay()));};
+  function card(channel,title,day) {
+    return `<article class="sheet"><h2>${title}</h2><p>${long(day)}</p>
+    <div class="counts"><div><span class="num">${calendar(channel).length}</span>Calendar entries</div>
+    <div><span class="num">${scheduled(channel).length}</span>Announcements</div></div>
+    <div class="bar between"><small>${range(channel)}</small>${action(title,'Preview →','line')}</div></article>`;
+  }
+  function announcementRow(a) {
+    const line=['email','print'].map(c=>published(a,c)?`<span class="tag">${c==='print'?'Bulletin':'Newsletter'}</span>`:'').join(' ');
+    const future=a.dates.filter(d=>d.day>w.start);
+    return `<div class="row"><div><strong>${esc(a.title)}</strong> ${line}
+      <div class="muted">${esc(a.body.slice(0,120))}${a.body.length>120?'…':''}</div>
+      <small>${future.length?'Next issue · '+long(future[0].day):line?'Last scheduled week':a.dates.length?'Past issues only':'Unscheduled'}</small></div>
+      ${action('edit/'+items.indexOf(a),'Edit Sundays','line')}</div>`;
+  }
+  function byDay(list,render) {
+    let prior='';
+    return list.map(e=>{
+      const day=e.start.slice(0,10),head=day===prior?'':`<div class="day">${long(day)}</div>`;
+      prior=day;
+      return head+render(e);
+    }).join('')||'<p class="muted">No calendar entries for these dates.</p>';
+  }
+  function check(e,c,text) {
+    return `<label class="check"><input type="checkbox" data-event="${events.indexOf(e)}" data-channel="${c}" ${included(e,c)?'checked':''}> ${text}</label>`;
+  }
+  function eventRow(e) {
+    const a=linked(e.source);
+    return `<div class="row"><div><strong>${esc(e.title)}</strong>
+      <div class="muted">${esc([stamp(e),e.location,e.recurring?'Recurring':''].filter(Boolean).join(' · '))}</div></div>
+      ${check(e,'email','Newsletter')}${check(e,'print',e.start.slice(0,10)>w.saturday?'Next bulletin':'Bulletin')}
+      ${action('event/'+events.indexOf(e),a?'Edit announcement':'+ Announce','line')}</div>`;
+  }
+  function output(c) {
+    const lines=[c==='print'?'This week at Timothy':'Upcoming events',range(c)];
+    let prior='';
+    for (const e of calendar(c)) {
+      const day=e.start.slice(0,10);
+      if(day!==prior)lines.push('',long(day));
+      prior=day;
+      lines.push(detail(e)+(day!==e.end.slice(0,10)?' (through '+label(e.end.slice(0,10))+')':''));
+    }
+    lines.push('','Announcements');
+    for(const a of scheduled(c))lines.push('',a.title,a.body);
+    return lines.join('\n');
+  }
+  function draw() {
+    $('nav').innerHTML=tabs.map(t=>`<button data-action="${t}" ${t===tab?'aria-current="page"':''}>${t}</button>`).join('');
+    const here=announcements().filter(a=>published(a,'email')||published(a,'print'));
+    if(tab==='Overview'){
+      pane.innerHTML=`<div class="pair">${card('email','Newsletter',w.thursday)}${card('print','Bulletin',w.start)}</div>
+        <div class="sheet"><div class="bar between"><h2>Announcements this week</h2>${action('Announcements','All announcements →','line')}</div>
+        ${here.map(announcementRow).join('')||'<p class="muted">No announcements selected. Choose an event below or start a new announcement.</p>'}</div>
+        <div class="sheet"><div class="bar between"><h2>Sunday through Saturday</h2>${action('Calendar','Review both weeks →','line')}</div>
+        ${byDay(events.filter(e=>e.start.slice(0,10)<=w.saturday),eventRow)}</div>`;
+    }else if(tab==='Calendar'){
+      pane.innerHTML=`<div class="sheet"><h2>${range('email')}</h2>
+        <p>Every occurrence starts included. Uncheck one to omit that date wherever it falls in the selected channel. Google Calendar stays unchanged.</p>
+        <input class="wide" type="search" placeholder="Find an event" aria-label="Find an event"><div id="matches"></div></div>`;
+      const filter=()=>$('#matches').innerHTML=byDay(events.filter(e=>detail(e).toLowerCase().includes($('input[type=search]').value.toLowerCase())),eventRow);
+      $('input[type=search]').oninput=filter;filter();
+    }else if(tab==='Announcements'){
+      pane.innerHTML=`<div class="sheet"><div class="bar between"><h2>All announcements</h2>${action('new','+ Announcement','primary')}</div>
+        <p class="muted">Reuse a website post or write a standalone item. A Sunday selection pairs with the preceding Thursday.</p>
+        <input class="wide" type="search" placeholder="Search announcements and news" aria-label="Search announcements and news">
+        <div id="matches"></div></div>`;
+      const filter=()=>{
+        const q=$('input[type=search]').value.toLowerCase();
+        const match=a=>(a.title+' '+a.body).toLowerCase().includes(q);
+        const list=here.concat(announcements().filter(a=>!here.includes(a))).filter(match);
+        const available=news.filter(n=>!linked(sourceFor(n))&&match(n));
+        $('#matches').innerHTML=(list.map(announcementRow).join('')||'<p>No matching announcements.</p>')+
+          '<div class="day">Available news and events</div>'+available.map(n=>`<div class="row"><div><strong>${esc(n.title)}</strong>
+          <div class="muted">${esc(n.day)}</div></div>${action('news/'+news.indexOf(n),'Choose Sundays','line')}</div>`).join('');
+      };
+      $('input[type=search]').oninput=filter;filter();
+    }else{
+      const email=tab==='Newsletter';
+      pane.innerHTML=`<div class="sheet"><div class="bar between"><h2>${tab} · ${long(email?w.thursday:w.start)}</h2>
+        <div class="bar">${action('copy','Copy text','primary')}${email?'':action('word','Download for Word')}</div></div>
+        <p class="muted">${email?'Planning preview only. Copy the text into your newsletter. Saving here does not change drafts or send email.':'Copy or download plain text for your Sunday bulletin.'}</p>
+        ${email&&canDraft?'<a href="/newsletters">Open newsletters →</a>':''}
+        <pre tabindex="0">${esc(output(email?'email':'print'))}</pre></div>`;
+    }
+  }
+  async function save(data) {
+    const res=await fetch('/communications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const saved=await res.json().catch(()=>null);
+    if(!res.ok||!saved?.id)throw new Error(saved?.error||'Could not save. Check your connection and sign-in.');
+    const i=items.findIndex(a=>a.id===saved.id);
+    if(i<0)items.unshift(saved);else items[i]=saved;
+  }
+  function edit(a,seed={}) {
+    const initial=a||seed;
+    const dates=new Map((a?a.dates:[{day:w.start,email:true,print:true}]).map(d=>[d.day,{...d}]));
+    const addDay=day=>{if(!dates.has(day))dates.set(day,{day,email:false,print:false});};
+    for(let k=0;k<6;k++)addDay(add(w.start,k*7));
+    dialog.innerHTML=`<form><div class="bar between"><h2 id="editTitle">${a?'Edit':'New'} announcement</h2>${action('cancel','Cancel','line')}</div>
+      <label>Title<input class="wide" name="title" maxlength="180" required value="${esc(initial.title)}"></label>
+      <label>Announcement<textarea class="wide" rows="4" name="body" maxlength="12000" required>${esc(initial.body)}</textarea></label>
+      <p class="muted">One text for all selected weeks. Website copy stays unchanged.</p>
+      <div class="dates"></div>
+      <div class="bar"><label for="extra">Sunday</label><input type="date" id="extra" min="2000-01-02" step="7">${action('add','Add date')}</div>
+      <details><summary>Schedule consecutive Sundays</summary>
+        <div class="bar"><label>From <input type="date" id="fromDay" step="7" min="2000-01-02" value="${w.start}"></label>
+        <label>Through <input type="date" id="toDay" step="7" min="2000-01-02" value="${add(w.start,21)}"></label>
+        ${action('fill','Include both')}</div><small>Uncheck any exceptions in the list above.</small></details>
+      <div role="alert"></div><div class="bar between"><small id="summary"></small><button class="primary" type="submit">Save announcement</button></div></form>`;
+    const form=$('dialog form'), problem=dialog.querySelector('[role=alert]');
+    const selected=()=>Array.from(dates.values()).filter(r=>r.print||r.email);
+    function update(){
+      $('#summary').textContent=selected().length?selected().length+(selected().length===1?' week selected':' weeks selected'):'Save without scheduling';
+    }
+    function rows(){
+      $('.dates').innerHTML='<div><b>Sunday</b><b>Newsletter</b><b>Bulletin</b></div>'+
+        [...dates.keys()].sort().map(day=>`<div data-day="${day}"><strong>${label(day,{year:'numeric'})}</strong>
+        ${['email','print'].map(c=>{
+          const d=c==='email'?add(day,-3):day;
+          return `<label><input aria-label="${c==='email'?'Newsletter':'Bulletin'} ${long(d)}" type="checkbox" value="${c}" ${dates.get(day)[c]?'checked':''}>${label(d)}</label>`;
+        }).join('')}</div>`).join('');
+      update();
+    }
+    rows();
+    $('.dates').onchange=e=>{const t=e.target;dates.get(t.closest('[data-day]').dataset.day)[t.value]=t.checked;update();};
+    $('[data-action=add]').onclick=()=>{
+      const field=$('#extra'),day=field.value;
+      if(!day||date(day).getUTCDay()!==0){problem.textContent='Pick a Sunday.';return;}
+      problem.textContent='';addDay(day);rows();field.value='';
+      dialog.querySelector('[data-day="'+day+'"] input').focus();
+    };
+    $('[data-action=fill]').onclick=()=>{
+      const from=$('#fromDay').value,to=$('#toDay').value;
+      if(!from||!to||date(from).getUTCDay()!==0||date(to).getUTCDay()!==0||to<from||to>add(from,7*52)){
+        problem.textContent='Choose Sundays in order, up to one year apart.';return;
+      }
+      for(let day=from;day<=to;day=add(day,7))dates.set(day,{day,email:true,print:true});
+      problem.textContent='';rows();dialog.querySelector('details').open=false;
+    };
+    $('[data-action=cancel]').onclick=()=>dialog.close();
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const button=form.querySelector('[type=submit]');
+      if(button.disabled)return;
+      button.disabled=true;problem.textContent='';
+      try{
+        await save({kind:'announcement',source:initial.source||null,revision:a?.revision||0,id:a?.id,
+          title:form.elements.title.value,body:form.elements.body.value,dates:selected()});
+        dialog.close();draw();status.textContent='Announcement saved.';
+      }catch(err){problem.textContent=err.message;}finally{button.disabled=false;}
+    };
+    dialog.showModal();
+    const current=dialog.querySelector('[data-day="'+w.start+'"]');
+    if(current)$('.dates').scrollTop=current.offsetTop-$('.dates').firstElementChild.offsetTop-38;
+  }
+  pane.onchange=async e=>{
+    const field=e.target;
+    if(!field.dataset.channel)return;
+    const event=events[Number(field.dataset.event)], previous=exception(event);
+    const row=field.closest('.row'), controls=row.querySelectorAll('input');
+    controls.forEach(x=>x.disabled=true);
+    error.textContent='';status.textContent='';
+    try{
+      await save({kind:'exception',source:event.source,revision:0,email:true,print:true,...previous,[field.dataset.channel]:field.checked});
+      if(tab==='Overview'){
+        const pair=$('.pair');
+        pair.innerHTML=card('email','Newsletter',w.thursday)+card('print','Bulletin',w.start);
+      }
+      status.textContent='Calendar selection saved.';
+    }catch(err){field.checked=!field.checked;error.textContent=err.message;}
+    finally{controls.forEach(x=>x.disabled=false);}
+  };
+  // A plain Word document needs just three uncompressed Open XML parts.
+  // Generate locally so edited bulletin text never goes to another service.
+  function wordDocument(text){
+    const paragraphs=text.replace(/[\x00-\x08\x0b-\x1f\ufffe\uffff]/g,'').split(/\r?\n/).map(line=>
+      '<w:p><w:r><w:t xml:space="preserve">'+esc(line)+'</w:t></w:r></w:p>').join('');
+    const parts={
+      '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      '_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      'word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+'</w:body></w:document>',
+    };
+    const enc=new TextEncoder(), files=[], directory=[];
+    const u16=n=>[n&255,n>>>8&255], u32=n=>[...u16(n),...u16(n>>>16)];
+    let offset=0,size=0;
+    for(const [path,xml] of Object.entries(parts)){
+      const name=enc.encode(path), data=enc.encode(xml);
+      let crc=-1;
+      for(const byte of data){
+        crc^=byte;
+        for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+      }
+      const fields=[...u16(20),...u16(0),...u16(0),...u16(0),...u16(33),
+        ...u32(~crc),...u32(data.length),...u32(data.length),...u16(name.length),...u16(0)];
+      const local=new Uint8Array([...u32(0x04034b50),...fields,...name]);
+      const entry=new Uint8Array([...u32(0x02014b50),...u16(20),...fields,...u16(0),
+        ...u16(0),...u16(0),...u32(0),...u32(offset),...name]);
+      files.push(local,data);directory.push(entry);
+      offset+=local.length+data.length;size+=entry.length;
+    }
+    const end=new Uint8Array([...u32(0x06054b50),...u32(0),...u16(directory.length),
+      ...u16(directory.length),...u32(size),...u32(offset),...u16(0)]);
+    return new Blob([...files,...directory,end],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+  }
+  root.addEventListener('click',async e=>{
+    const cmd=e.target.closest('button')?.dataset.action;
+    if(!cmd||dialog.open)return;
+    const [type,id]=cmd.split('/');
+    error.textContent='';
+    if(tabs.includes(type))openTab(type);
+    if(type==='prev'||type==='next')jump(add(w.start,type==='prev'?-7:7));
+    if(type==='new')edit(null);
+    if(type==='edit')edit(items[id]);
+    if(type==='news')edit(null,{...news[id],source:sourceFor(news[id])});
+    if(type==='event'){
+      const ev=events[id],post=news.find(n=>sourceFor(n)===ev.source);
+      edit(linked(ev.source),{source:ev.source,title:post?.title||ev.title,body:post?.body||[long(ev.start.slice(0,10)),stamp(ev),ev.location].filter(Boolean).join(' · ')});
+    }
+    if(type==='copy'){
+      try{await navigator.clipboard.writeText($('pre').textContent);status.textContent='Copied to clipboard.';}
+      catch{window.getSelection().selectAllChildren($('pre'));status.textContent='Text selected. Use Copy to copy it.';}
+    }
+    if(type==='word'){
+      const text=$('pre').textContent;
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(wordDocument(text));
+      a.download='Bulletin-'+w.start+'.docx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    }
+  });
+  draw();
+  const postId=new URLSearchParams(location.search).get('post');
+  if(postId){
+    const n=news.find(n=>String(n.id)===postId);
+    if(n)edit(linked(sourceFor(n)),{...n,source:sourceFor(n)});
+    else error.textContent='That post is no longer available for this week.';
+    history.replaceState(null,'','/communications?week='+w.start+'#'+tab.toLowerCase());
+  }
+}
+)(/*PLANNER_MODEL*/);
+</script>
