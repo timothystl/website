@@ -236,7 +236,7 @@ const PAGES_CACHE_URL = 'https://admin.timothystl.org/api/pages';
 // Change only when published HTML needs to be rebuilt without a content edit.
 // A release number would rebuild every page on unrelated deployments. This
 // generation also changes the public stamp so already-warm Site isolates notice.
-const PAGES_RENDERER_GENERATION = 'church-instant-v1';
+const PAGES_RENDERER_GENERATION = 'church-instant-v2';
 
 // Per-binding: a database that has at least one user account. The first-run
 // /setup redirect needs a COUNT until then; after that the count can only
