@@ -27,6 +27,38 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;}
 
 .ed{height:100vh;display:flex;flex-direction:column;background:#FBF8F3;overflow:hidden;}
 
+#edCheck{background:#edf5fa;color:#0b3c5c;padding:8px 16px;font:14px/1.4 system-ui;display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #cfdae1}
+#edCheck[hidden],#edView[hidden]{display:none!important}
+#edCheck[data-state=verified]{background:#e4f5eb;color:#195935}
+#edCheck[data-state=warning]{background:#fff1dc;color:#713d04}
+#edCheck span{flex:1;min-width:140px;overflow-wrap:anywhere}
+#edCheck button,#edCheck a{font:600 14px system-ui;color:inherit;text-decoration:underline;padding:6px;cursor:pointer}
+#edCheck button:focus-visible{outline:2px solid currentColor}
+@media(max-width:650px){#edCheck{font-size:13px;gap:4px;padding:4px 8px;max-height:22vh;overflow:auto}#edCheck button,#edCheck a{min-height:40px}}
+body.lp-editor .lp-tools button[aria-pressed=true]{background:#0b3c5c;border-color:#0b3c5c;color:white}
+body.lp-editor .lp-tools :focus-visible{outline:3px solid #246582;outline-offset:2px}
+body.lp-editor .ed-top .ed-pill--draft{background:#fff1d5;color:#644500}
+body.lp-editor .ed-top .ed-pill--live{background:#e2f4ea;color:#175338}
+body.lp-editor .ed-top .ed-publish{background:#0b3c5c!important}
+body.lp-editor .ed-top .ed-publish:disabled{opacity:.55}
+body.lp-editor .lp-tools button{font-size:13px;min-height:36px}
+body.lp-editor .lp-tools label[hidden]{display:none}
+@media(max-width:800px){body.lp-editor .lp-tools{flex-wrap:nowrap;overflow-x:auto;flex:none}body.lp-editor .lp-tools button{white-space:nowrap;min-height:44px}body.lp-editor .ed-top{gap:6px;padding:0 8px}}
+@media(max-width:900px){
+ body.lp-editor .ed-top{height:auto;min-height:56px;flex-wrap:wrap;gap:4px;padding:5px 8px}
+ body.lp-editor .ed-top .ed-undo{font-size:0;width:40px;height:44px;padding:0}
+ body.lp-editor #edUndo:before,body.lp-editor #edRedo:before{content:'↺';font-size:21px}
+ body.lp-editor #edRedo:before{content:'↻'}
+ body.lp-editor .ed-top .ed-publish{min-width:40px;min-height:44px;padding:6px 9px}
+ body.lp-editor .ed-hint,body.lp-editor .ed-top .ed-brand{display:none!important}
+ body.lp-editor .ed-top .ed-pill{padding:4px 6px;letter-spacing:0;font-size:10px}
+ body.lp-editor .ed-top .ed-view{padding:6px 3px;font-size:12px}
+ body.lp-editor .lp-tools{flex-wrap:wrap;gap:4px;padding:4px}
+ body.lp-editor .lp-tools button{font-size:12px;padding:5px 7px}
+ body.lp-editor #lpFocus, body.lp-editor .lp-tools .lp-fill{display:none}
+ body.lp-editor .ed-insp,body.lp-editor .ed-rail{top:var(--panel-top,145px)}
+}
+@media(max-width:359px){body.lp-editor .ed-top .ed-view{display:none}}
 /* top bar */
 .ed-top{display:flex;align-items:center;gap:14px;padding:0 18px;height:58px;background:#1E2D4A;color:#EDF2F7;flex:none;}
 .ed-brand{display:flex;align-items:center;gap:10px;padding-right:16px;border-right:1px solid rgba(237,242,247,.18);}
@@ -540,7 +572,11 @@ function say(msg) { el.live.textContent = msg; }
 async function api(path, opts) {
   var res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin' }, opts || {}));
   if (res.status === 401 || res.status === 403) { location.href = '/login'; throw new Error('auth'); }
-  if (!res.ok) throw new Error((await res.text().catch(function () { return ''; })) || ('Request failed (' + res.status + ')'));
+  if (!res.ok) {
+    var message = await res.text().catch(function () { return ''; });
+    try { message = JSON.parse(message).error || message; } catch (_) {}
+    throw new Error(message || ('Request failed (' + res.status + ')'));
+  }
   return res.json();
 }
 
@@ -567,13 +603,14 @@ function shellHtml() {
         '<button type="button" data-device="tablet">Tablet</button>' +
         '<button type="button" data-device="phone">Phone</button>' +
       '</div>' +
-      '<button type="button" class="ed-undo" id="edUndo">↺ Undo</button>' +
-      '<button type="button" class="ed-undo" id="edRedo">↻ Redo</button>' +
+      '<button type="button" class="ed-undo" id="edUndo" aria-label="Undo">↺ Undo</button>' +
+      '<button type="button" class="ed-undo" id="edRedo" aria-label="Redo">↻ Redo</button>' +
       '<span style="display:flex;gap:1px">' +
         '<button type="button" class="ed-publish" id="edPublish">Publish</button>' +
         '<button type="button" class="ed-publish ed-publish-more" id="edMore" aria-haspopup="dialog" aria-expanded="false" aria-label="Publishing options">▾</button>' +
       '</span>' +
     '</header>' +
+    '<div id="edCheck" hidden><span role="status" aria-live="polite"></span><a target="_blank" rel="noopener" hidden>View live</a><button type="button" hidden>Check again</button><button type="button" aria-label="Dismiss status">×</button></div>' +
     '<div class="ed-hint" id="edHint">' +
       '<b>Try it:</b><span>drag rows in the left rail to reorder · drag a block from the bottom panel onto the page · click any text to type · use the right panel for spacing and layout</span>' +
       '<button type="button" id="edHintX" aria-label="Dismiss tip">×</button>' +
@@ -712,15 +749,16 @@ function renderTop() {
   document.title = (S.title || S.slug) + ' — page editor';
   var n = S.changes.length;
   var scheduled = S.status === 'scheduled' && S.publishAt;
-  el.edPill.className = 'ed-pill ' + (scheduled || n ? 'ed-pill--draft' : 'ed-pill--live');
+  el.edPill.className = 'ed-pill ' + (scheduled || n || S.status !== 'live' ? 'ed-pill--draft' : 'ed-pill--live');
   el.edPill.textContent = scheduled ? 'Scheduled · ' + fmtWhen(S.publishAt)
     : n ? 'Draft · ' + n + ' edit' + (n === 1 ? '' : 's')
-    : (S.status === 'live' ? 'Published' : 'Draft');
-  el.edSaved.textContent = S.saved ? 'Autosaved ' + S.saved : 'No changes yet';
+    : (S.status === 'live' ? (S.checkState || 'Published') : 'Draft');
+  el.edSaved.textContent = S.dirty ? 'Saving…' : S.saved ? 'Autosaved ' + S.saved : 'No changes yet';
   el.edUndo.disabled = S.history.length === 0;
   // Disabled rather than hidden: a control that vanishes and reappears is
   // one the eye has to re-find, and an empty redo stack is the normal state.
   el.edRedo.disabled = S.future.length === 0;
+  el.edView.hidden = !S.publishedCount;
   el.edView.href = 'https://timothystl.org' + S.path;
   // S.nativeFormRequired is only ever sent by /pages/api (null on the
   // ministries mount, and on every ordinary site page) — a static fact
@@ -739,7 +777,7 @@ function renderTop() {
   // only saves a trip for the person looking right at the reason.
   var need = S.nativeFormRequired;
   var missing = need && !S.blocks.some(function (b) { return b.type === need.type; });
-  el.edPublish.disabled = !!missing;
+  el.edPublish.disabled = !!missing || !!S.publishing;
   el.edNeverLive.hidden = !missing;
   if (missing) el.edNeverLiveLabel.textContent = need.label;
 }
@@ -1203,10 +1241,10 @@ function styleVars(b) {
     // editor patches these onto the node directly instead of re-rendering, so
     // a difference here is a canvas that disagrees with the published page.
     // test/editor-edit.test.mjs asserts it.
-    '--tlcb-head-ink:' + (bg.head || (bg.dark ? '#F3EDE1' : '#1E2D4A')),
-    '--tlcb-eyebrow-ink:' + (bg.eyebrow || '#C9973A'),
-    '--tlcb-link-ink:' + (bg.link || '#2E7EA6'),
-    '--tlcb-rule:' + (bg.rule || (bg.dark ? 'rgba(245,240,230,.14)' : '#E7DFD1')),
+    '--tlcb-head-ink:' + (bg.head || (bg.dark ? '#F7F9FB' : '#0B3C5C')),
+    '--tlcb-eyebrow-ink:' + (bg.eyebrow || (bg.dark ? '#F2C14E' : '#7A5A00')),
+    '--tlcb-link-ink:' + (bg.link || (bg.dark ? '#F7D57E' : '#246582')),
+    '--tlcb-rule:' + (bg.rule || (bg.dark ? 'rgba(247,249,251,.14)' : '#DCE1E7')),
     '--tlcb-chip-bg:' + (bg.chip || 'rgba(0,0,0,.04)'),
     // ⚠ Byte-identical to wrapperVars() in admin/blocks.js — test/editor.test.mjs
     // asserts exactly that against a server render. The scale itself lives on
@@ -1333,6 +1371,7 @@ async function freshBlock(type) {
 var saveTimer = null;
 function scheduleSave() {
   S.dirty = true;
+  el.edSaved.textContent = 'Saving…';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveDraft, 1500);
 }
@@ -1363,8 +1402,10 @@ async function flushDraft() {
 // Moving between pages is a real navigation, not a swap of state in place: the
 // editor reboots on the new page, so nothing from the old one can leak into it.
 async function goToPage(id) {
-  S.leaving = true;
   await flushDraft();
+  if (S.savingPage) await savePageMeta();
+  if (S.dirty || S.metaError || S.savingPage || S.publishing) return toast('Finish saving before switching pages.');
+  S.leaving = true;
   location.href = '/pages/' + encodeURIComponent(id) + '/edit';
 }
 
@@ -1382,11 +1423,24 @@ function schedulePageSave(fields, immediate) {
   pageSaveTimer = setTimeout(savePageMeta, immediate ? 0 : 700);
 }
 
+var metaFlight = null;
 async function savePageMeta() {
+  clearTimeout(pageSaveTimer);
+  if (metaFlight) await metaFlight;
+  if (!S.savingPage) return;
+  if (metaFlight) return savePageMeta();
+  metaFlight = writePageMeta();
+  try { await metaFlight; } finally { metaFlight = null; }
+}
+async function writePageMeta() {
+  var snapshot = JSON.stringify(S.pageMeta);
   clearTimeout(pageSaveTimer);
   try {
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/settings',
       { method: 'POST', body: JSON.stringify(S.pageMeta) });
+    S.metaError = false;
+    if (snapshot !== JSON.stringify(S.pageMeta)) return;
+    if (S.path !== out.page.slug) clearVerification();
     S.pageMeta = out.page;
     S.siblings = out.pages || S.siblings;
     S.path = out.page.slug;
@@ -1403,7 +1457,8 @@ async function savePageMeta() {
   } catch (err) {
     if (String(err && err.message) === 'auth') return;
     S.savingPage = false;
-    toast('Could not save the page settings');
+    S.metaError = true;
+    checkMessage('warning', 'Page settings were not saved. ' + err.message);
   }
 }
 
@@ -3069,10 +3124,10 @@ function bindStatic() {
 
   // Don't lose an edit to a closed tab
   window.addEventListener('beforeunload', function (e) {
-    if (!S.dirty) return;
+    if (!S.dirty && !S.savingPage && !S.metaError) return;
     try {
-      navigator.sendBeacon(API + '/page/' + encodeURIComponent(S.slug) + '/draft',
-        new Blob([JSON.stringify({ blocks: S.blocks, changes: S.changes })], { type: 'application/json' }));
+      if (S.dirty) navigator.sendBeacon(API + '/page/' + encodeURIComponent(S.slug) + '/draft',
+        new Blob([JSON.stringify({ blocks: S.blocks, changes: S.changes, expected_updated_at:S.updatedAt })], { type: 'application/json' }));
     } catch (_) {}
     // Only warn when the visitor is leaving the editor altogether. Moving to
     // another page in the rail already flushed the draft, and a "leave site?"
@@ -3465,24 +3520,97 @@ function bindDragAndDrop() {
 }
 
 // ── publishing ─────────────────────────────────────────────────────────────
-async function publish() {
-  await saveDraft();
+var checkRun = 0, checkTimer;
+function clearVerification() {
+  S.checkState = '';
+  ++checkRun;
+  clearTimeout(checkTimer);
+  document.getElementById('edCheck').hidden = true;
+}
+function checkMessage(state, text, retry, url) {
+  var panel = document.getElementById('edCheck');
+  S.checkState = state === 'verified' ? 'Verified live' : state === 'checking' ? 'Checking…' : 'Check needed';
+  renderTop();
+  panel.hidden = false;
+  panel.dataset.state = state;
+  panel.querySelector('span').textContent = text;
+  var link = panel.querySelector('a');
+  link.hidden = !url;
+  if (url) link.href = url;
+  var buttons = panel.querySelectorAll('button');
+  buttons[0].hidden = !retry;
+  buttons[0].onclick = retry || null;
+  buttons[1].onclick = clearVerification;
+}
+async function verifyLive(version, attempt) {
+  clearVerification();
+  var run = checkRun;
+  checkMessage('checking', 'Checking timothystl.org' + S.path + '…');
+  var result;
   try {
+    result = await api(API + '/page/' + encodeURIComponent(S.slug) + '/verify',
+      {method:'POST',body:JSON.stringify({version:version})});
+  } catch (_) { result = {state:'unavailable'}; }
+  if (run !== checkRun) return;
+  var again = function () { verifyLive(version,0); };
+  if (result.state === 'verified') {
+    var menus = result.menus || [];
+    checkMessage('verified', 'Verified live at ' + S.path + (menus.length ? ' · Menu: ' + menus.join(', ') : ' · Public by direct link'), again, result.url);
+    return;
+  }
+  if (result.state === 'changed' || result.state === 'draft') return checkMessage('warning','Publication changed. Reload the editor to check the latest version.');
+  if (result.state === 'redirect') return checkMessage('warning', S.path + ' redirects elsewhere. Check the page address and short links.',again);
+  var waits = [3000,8000,18000,35000,15000];
+  if (attempt < waits.length) {
+    checkMessage('checking','Saved. Waiting for the public site to show this version at ' + S.path + '…',again);
+    checkTimer = setTimeout(function () { verifyLive(version,attempt+1); },waits[attempt]);
+  } else checkMessage('warning','Saved, but this version could not be verified at ' + S.path + '. Check the address before sharing.',again);
+}
+function reviewDraft() {
+  var warnings = new Set();
+  el.edPaper.querySelectorAll('a[href]').forEach(function (link) {
+    var href = link.getAttribute('href');
+    if (href && href !== S.path && tlcLinkWarning(href,S.linkTargets || [])) warnings.add('Check link ' + href);
+  });
+  if (el.edPaper.querySelector('img:not([src]),img[src=""]') ||
+      Array.from(el.edPaper.querySelectorAll('img')).some(function (img) {return img.complete && !img.naturalWidth && img.loading !== 'lazy';})) warnings.add('Check missing images');
+  if (/Tell people what this ministry is|One line about this ministry|Write here the way you would|What this is, who it is for|A sentence underneath it/.test(el.edPaper.textContent)) warnings.add('Replace sample wording');
+  if (el.edPaper.scrollWidth > el.edPaper.clientWidth + 4) warnings.add('Check the layout for horizontal scrolling');
+  return Array.from(warnings);
+}
+async function publish() {
+  if (S.publishing) return;
+  if (IS_SITE_PAGE && document.body.classList.contains('lp-editor')) {
+    var notes = reviewDraft();
+    if (notes.length && !confirm(notes.join('\n') + '\n\nPublish anyway?')) return;
+  }
+  clearVerification();
+  S.publishing = true;
+  el.edPublish.disabled = true;
+  try {
+    if (S.savingPage) await savePageMeta();
+    if (S.metaError || S.savingPage) throw Error('Resolve the page settings before publishing.');
+    await saveDraft();
+    if (S.dirty) throw Error('Save the latest changes before publishing.');
+    var submitted = JSON.stringify(S.blocks);
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/publish',
       { method: 'POST', body: JSON.stringify({ blocks: S.blocks }) });
-    S.changes = [];
-    S.status = 'live';
-    S.publishedCount = S.blocks.length;
+    var newer = submitted !== JSON.stringify(S.blocks);
+    if (!newer) S.changes = [];
+    S.status = newer ? 'draft' : 'live';
+    S.publishedCount = JSON.parse(submitted).length;
     S.publishAt = null;
     S.saved = now();
-    S.dirty = false;
+    S.dirty = newer;
+    if (newer) scheduleSave();
     closePublishPanel();
     renderTop(); renderChanges();
-    toast('Published to timothystl.org' + S.path);
+    if (out.version) verifyLive(out.version,0);
+    else toast('Published to timothystl.org' + S.path);
     say('Published');
   } catch (err) {
-    if (String(err && err.message) !== 'auth') toast('Could not publish — ' + (err.message || 'try again'));
-  }
+    if (String(err && err.message) !== 'auth') checkMessage('warning','Could not publish. ' + (err.message || 'Try again.'));
+  } finally { S.publishing = false; renderTop(); }
 }
 
 // The reverse of publish() — for the page that went live by accident, or
@@ -3495,6 +3623,7 @@ async function unpublish() {
   try {
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/unpublish', { method: 'POST' });
     S.status = out.status;
+    clearVerification();
     S.publishedCount = 0;
     S.publishAt = null;
     S.saved = now();
@@ -3587,7 +3716,13 @@ function renderPublishPanel() {
 
 async function schedulePublish(whenIso) {
   try {
+    if (whenIso && document.body.classList.contains('lp-editor')) {
+      var notes = reviewDraft();
+      if (notes.length && !confirm(notes.join('\n') + '\n\nSchedule anyway?')) return;
+    }
+    if (S.savingPage) await savePageMeta();
     await saveDraft();
+    if (whenIso && (S.dirty || S.metaError || S.savingPage)) throw Error('Save changes before scheduling.');
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/schedule',
       { method: 'POST', body: JSON.stringify({ publish_at: whenIso }) });
     S.status = out.status;
@@ -4169,6 +4304,7 @@ async function boot() {
     setDevice('desktop');
     renderAll();
     loadSections();
+    if (data.page.version) verifyLive(data.page.version,0);
   } catch (err) {
     if (String(err && err.message) === 'auth') return;
     root.innerHTML = '<div class="ed-boot">Could not load this page — <a href="' + BACK_HREF + '" style="color:#2E7EA6;margin-left:6px">back to ' + BACK_LABEL + '</a></div>';

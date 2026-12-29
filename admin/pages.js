@@ -1,3 +1,4 @@
+import { addressBook, addressIssue, revision, verifyPublicPage } from './publication.js';
 import { renderPageOverview } from './workspace.js';
 import {VISUAL_EDITOR_JS,VISUAL_EDITOR_CSS} from './visual-editor.js';
 import {VISUAL_CSS,VISUAL_RUNTIME} from './visual-assets.js';
@@ -733,6 +734,10 @@ ${sidebarShell('pages', currentUser, `<a href="/shared-content">Shared content</
     let slug = page.slug;
     if (wantSlug && wantSlug !== page.slug) {
       const renamed = pageRename(page, title, all.results || [], wantSlug);
+      for (const change of renamed.redirects) {
+        const issue = await addressIssue(env.DB, change.id || id, change.to);
+        if (issue) return new Response(issue, { status: 409 });
+      }
       slug = renamed.slug;
       const now = new Date().toISOString();
       for (const r of renamed.redirects) {
@@ -823,8 +828,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       if (!clash) break;
       id = 'page-' + Math.random().toString(36).slice(2, 8);
     }
-    const taken = await env.DB.prepare('SELECT slug FROM pages').all().catch(() => ({ results: [] }));
-    const slug = uniqueSlug(slugify(title), new Set((taken.results || []).map((p) => p.slug)));
+    const slug = uniqueSlug(slugify(title), await addressBook(env.DB));
     const blocks = sanitizeBlocks(starterBlocks(title, starter.key));
     // status 'draft' and out of the menu: a new page is never live by
     // accident, whatever it was started from.
@@ -886,13 +890,20 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if (!pageId) return jsonResponse({ error: 'Not found' }, 404);
 
     const COLS = 'id, title, menu_label, slug, parent_id, sort, template, status, in_menu, locked, seo_description, ' +
-      'owner_username, aside_top, blocks, published_blocks, publish_at, change_log, updated_at, updated_by';
+      'owner_username, aside_top, blocks, published_blocks, publish_at, change_log, updated_at, updated_by, external_url';
     const row = await env.DB.prepare(`SELECT ${COLS} FROM pages WHERE id = ?`).bind(pageId).first();
     if (!row) return jsonResponse({ error: 'Not found' }, 404);
     if (!owns(row)) return jsonResponse({ error: 'This page is not yours to edit.' }, 403);
     // A ministry leader edits the page; they do not restructure the site.
     if (ownOnly && (action === '/settings' || action === '/delete')) {
       return jsonResponse({ error: 'Only the office can rename, move or delete a page.' }, 403);
+    }
+
+    if (action === '/verify' && method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const result = await verifyPublicPage(row, body.version);
+      const menu = await env.DB.prepare("SELECT menu FROM menu_items WHERE page_id = ? AND visible = 1 AND kind = 'page'").bind(pageId).all();
+      return jsonResponse({ ...result, menus: [...new Set(menu.results.map(r => r.menu))] });
     }
 
     // Everything the editor needs in one round trip, including the list of
@@ -915,6 +926,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
           template: row.template, publish_at: row.publish_at || null, updated_at: row.updated_at || '',
           blocks, changes: parseBlocks(row.change_log),
           published_count: sanitizeBlocks(parseBlocks(row.published_blocks)).length,
+          version: row.published_blocks && !row.external_url ? await revision(row) : null,
           settings: pageSettings(row),
         },
         pages: orderPages(openable).map((p) => ({
@@ -974,7 +986,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       if (typeof body.slug === 'string' && body.slug.trim() && body.slug.trim() !== row.slug && row.slug !== '/') {
         // An address typed by hand is still cleaned and made unique.
         const taken = new Set(all.filter((p) => p.id !== row.id).map((p) => p.slug));
-        slug = uniqueSlug(slugify(body.slug.replace(/^\/+/, ''), (all.find((p) => p.id === (body.parent_id ?? row.parent_id)) || {}).slug || ''), taken);
+        slug = uniqueSlug(slugPath(body.slug) || row.slug, taken);
         if (slug !== row.slug) redirects.push({ from: row.slug, to: slug });
       } else if (title !== row.title) {
         const r = pageRename(Object.assign({}, row, { parent_id: body.parent_id === undefined ? row.parent_id : body.parent_id }), title, all);
@@ -982,6 +994,10 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         redirects = r.redirects;
       }
 
+      for (const change of redirects) {
+        const issue = await addressIssue(env.DB, change.id || pageId, change.to);
+        if (issue) return jsonResponse({ error: issue }, 409);
+      }
       // Pages nest up to MAX_PAGE_LEVELS deep. A move that would loop or go
       // deeper than that is refused and the page stays where it was; an
       // untouched parent is kept as-is even if a seed placed it deeper.
@@ -1083,6 +1099,18 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       return jsonResponse({ ok: true, saved_at: nowIso, status: pageEditorStatus(after), blocks });
     }
 
+    if (method === 'POST' && (action === '/publish' || action === '/schedule')) {
+      const plan = await request.clone().json().catch(() => ({}));
+      if (action === '/publish' || plan.publish_at) {
+        const issue = await addressIssue(env.DB, pageId, row.slug);
+        if (issue) return jsonResponse({ error: issue }, 409);
+        if (row.external_url) return jsonResponse({error:'This address links to another website. Remove the external link in Page details first.'},409);
+        const blocks = sanitizeBlocks(action === '/publish' && Array.isArray(plan.blocks) ? plan.blocks : parseBlocks(row.blocks));
+        if (!row.title.trim() || !blocks.length) return jsonResponse({error:'Add a page title and at least one block first.'},400);
+        if (action === '/schedule' && editorShared.missingNativeForm(pageId, blocks)) return jsonResponse({error:'Restore the required form before scheduling.'},400);
+      }
+    }
+
     // Publish: the draft becomes what the public site renders, and a
     // snapshot goes into the revision log so it can be rolled back.
     if (action === '/publish' && method === 'POST') {
@@ -1114,7 +1142,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       await env.DB.prepare('INSERT INTO page_revisions (page_id, blocks, note, created_at, created_by) VALUES (?, ?, ?, ?, ?)')
         .bind(pageId, json, 'Published', nowIso, currentUser?.username || 'staff').run();
       await logAudit(env.DB, currentUser, 'publish', 'page', pageId, row.title, null, { blocks: blocks.length });
-      return jsonResponse({ ok: true, status: 'live', saved_at: nowIso, url: 'https://timothystl.org' + row.slug });
+      return jsonResponse({ ok: true, status: 'live', version: await revision({...row, published_blocks:json}), saved_at: nowIso, url: 'https://timothystl.org' + row.slug });
     }
 
     // Unpublish: the reverse of Publish, for exactly the case Publish has

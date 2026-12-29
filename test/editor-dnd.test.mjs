@@ -33,7 +33,7 @@ await page.route('https://**', (route) => route.fulfill({ status: 200, contentTy
 const reload = async () => {
   await page.goto(base + '/ministries/editor/music', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.ed-paper .tlcb');
-  await page.click('#edHintX').catch(() => {});
+  if (await page.locator('#edHintX').isVisible()) await page.click('#edHintX');
 };
 // Each group starts from the same four blocks. The draft lives on the server, so
 // reloading the browser alone would inherit whatever the previous group left.

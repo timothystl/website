@@ -149,7 +149,7 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     <button class="nav-search-btn" id="navSearchBtn" aria-label="Search the site" aria-expanded="false" aria-controls="tlcSearchPanel">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
     </button>
-    <button class="nav-toggle" id="navToggle">☰</button>
+    <button class="nav-toggle" id="navToggle" aria-label="Menu" aria-controls="navMobile" aria-expanded="false">☰</button>
     <ul class="nav-links">
       <li><button onclick="showPage('about')">About</button></li>
       <li><button onclick="showPage('worship')">Worship</button></li>
@@ -773,7 +773,7 @@ function escText(s) {
     .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 document.getElementById('navToggle').addEventListener('click',function(){
-  document.getElementById('navMobile').classList.toggle('open');
+  this.setAttribute('aria-expanded', String(document.getElementById('navMobile').classList.toggle('open')));
 });
 
 // ── Site search — a typeahead bar under the header, not a modal over the
@@ -909,6 +909,7 @@ document.getElementById('navToggle').addEventListener('click',function(){
 })();
 document.getElementById('footer-year').textContent = new Date().getFullYear();
 function closeMobileNav(){
+  document.getElementById('navToggle').setAttribute('aria-expanded','false');
   document.getElementById('navMobile').classList.remove('open');
 }
 // Close nav dropdown when clicking anywhere outside it
@@ -2176,7 +2177,7 @@ window.showPage = function(id, addHistory) {
   }
   var url = tlcPathFor(id);
   if(addHistory === false){
-    history.replaceState({page:id},'',url);
+    history.replaceState({page:id},'',url + hash);
   } else {
     history.pushState({page:id},'',url);
   }
@@ -2232,7 +2233,7 @@ window.showPage = function(id, addHistory) {
     // almost always finds nothing: on a fresh load the block content a
     // jump-to-name target lives in hasn't been injected yet at that point —
     // it arrives here, after this fetch. Try again now that it has.
-    tlcScrollToHash(hash);
+    if (page && page.classList.contains('active') && hash === location.hash) requestAnimationFrame(function () { tlcScrollToHash(hash); });
   });
 };
 
