@@ -1,7 +1,7 @@
 // Runs inside the existing editor closure, retaining real media, settings and publishing.
 export const VISUAL_EDITOR_JS = `// Shared visual controls injected into the canonical page editor closure.
 // Keep the shortcuts local to this browser. Only count successful insertions.
-const lpDefaults=['text','textphoto','buttons','hero','photobanner','events','gallery','cta','form'];
+const lpDefaults=['text','textphoto','buttons','hero','photobanner','events','gallery','cta','connectsignup'];
 const lpCounts=(()=>{
  try{return JSON.parse(localStorage.getItem('tlc.blockCounts'))||{}}catch{return {}}
 })();
@@ -25,7 +25,7 @@ function lpPreviewIcon(t){
    art=[2,31,60].map(x=>'<g transform="translate('+x+' 2) scale(.45 .8)">'+(t==='columns'?lines:picture)+'</g>').join('');
  else if(['events','calendar','times','classes','servicetimes','countdown','chips'].includes(t))
    art='<rect x="6" y="5" width="23" height="24" rx="3" fill="#cee7e1"/><path stroke="#137971" stroke-width="6" d="M6 8h23"/><g transform="translate(33 0)">'+lines+'</g>';
- else if(['form','registration','signup','newsletter','contactform','prayerform'].includes(t))
+ else if(['connectsignup','form','registration','signup','newsletter','contactform','prayerform'].includes(t))
    art='<path stroke="#a5bfca" stroke-width="6" d="M6 6h64M6 15h64"/><g transform="translate(0 3)">'+button+'</g>';
  else if(t==='video')art='<rect width="88" height="34" rx="3" fill="#143f5a"/><path fill="white" d="M39 8v18l15-9Z"/>';
  else if(t!=='text')art=heading+button;
@@ -110,7 +110,13 @@ async function lpPlace(block,target,isNew){
  else if(anchor&&(target.side==='left'||target.side==='right')){const group=anchor.pilot?.layout?.group||('g'+Date.now().toString(36));const ref=anchor.pilot?.layout||{group,column:target.side==='left'?1:0,ratio:60,reverse:false};lpP(anchor).layout={...ref};lpP(block).layout={...ref,column:target.side==='left'?0:1};existing.splice(existing.indexOf(anchor)+(target.side==='left'?0:1),0,block);}
  else{let at=anchor?existing.indexOf(anchor)+(target?.side==='after'?1:0):existing.length;if(anchor?.pilot?.layout&&target?.inside!==false)lpP(block).layout={...anchor.pilot.layout};existing.splice(at,0,block);}
  if(isNew){lpCounts[block.type]=(lpCounts[block.type]||0)+1;try{localStorage.setItem('tlc.blockCounts',JSON.stringify(lpCounts))}catch{}}
- S.blocks=existing;S.selectedId=id;document.body.classList.remove('lp-inserting');lpTarget=null;await rerender();renderInspector();lpFinish(isNew?'Inserted '+def(block.type).label:'Moved block');
+ S.blocks=existing;S.selectedId=id;
+ if(isNew && block.type==='connectsignup'){
+   S.tab='block';
+   document.body.classList.remove('lp-outline','lp-focus');
+   document.body.classList.add('lp-settings');
+ }
+ document.body.classList.remove('lp-inserting');lpTarget=null;await rerender();renderInspector();lpFinish(isNew?'Inserted '+def(block.type).label:'Moved block');
 }
 addBlock=async function(type){await lpPlace(await freshBlock(type),lpTarget,true)};
 function lpOptions(key,label,values,value){return '<label>'+label+'<select data-lp="'+key+'">'+values.map(([k,n])=>'<option value="'+k+'"'+(String(value)===k?' selected':'')+'>'+n+'</option>').join('')+'</select></label>'}
@@ -121,6 +127,10 @@ if(p.layout?.mode==='overlay')box.innerHTML+='<details open><summary>Overlapping
 box.innerHTML+='<details><summary>Stamp design</summary>'+lpInput('stampText','Stamp wording',b.stamp||'')+lpOptions('stamp.shape','Shape',[['original','Original stamp'],['badge','Rounded badge'],['ribbon','Ribbon'],['label','Small label'],['banner','Top banner']],st.shape||'original')+lpInput('stamp.size','Stamp size',st.size||14,'range',10,30)+lpInput('stamp.mobileSize','Mobile stamp size',st.mobileSize||12,'range',10,24)+lpInput('stamp.rotation','Rotation',st.rotation||0,'range',-20,20)+lpInput('stamp.x','Horizontal placement',st.x??75,'range',0,100)+lpInput('stamp.y','Vertical placement',st.y??4,'range',0,100)+lpOptions('stamp.visibility','Visibility',[['always','Always'],['before','Before countdown ends'],['window','Date range']],st.visibility||'always')+lpInput('stamp.from','Show from (church time)',st.from||'','datetime-local')+lpInput('stamp.until','Hide after (church time)',st.until||'','datetime-local')+'<small>Existing stamp colors and pulse remain below. Drag an enabled custom stamp on the page to move it.</small></details>';
 if(b.type==='countdown'||b.type==='photobanner')box.innerHTML+='<details open><summary>Countdown design</summary><small>The original event/date source controls remain below. No event connection is replaced.</small>'+lpOptions('countdown.layout','Countdown layout',[['tiles','Number tiles'],['inline','Compact inline'],['days','Days only'],['card','Inset card']],c.layout||'tiles')+lpOptions('countdown.seconds','Time units',[['false','Days, hours, minutes'],['true','Include seconds']],String(c.seconds||false))+lpOptions('countdown.ending','When the countdown ends',[['message','Show a message'],['button','Show a linked button'],['hide','Hide countdown']],c.ending||'message')+lpInput('countdown.duration','Event duration (minutes)',c.duration??120,'number')+lpInput('countdown.nowText','Happening now message',c.nowText||'We’re gathering now.')+lpInput('countdown.endText','Finished message',c.endText||'Thank you for joining us.')+lpInput('countdown.buttonText','Button text',c.buttonText||'See what’s next')+lpInput('countdown.url','Button link (page path or URL)',c.url||'')+lpOptions('countdown.newTab','Open destination',[['false','Same tab'],['true','New tab']],String(c.newTab||false))+'<small>Use the toolbar’s Before / Now / Finished preview to try these states. Dates use America/Chicago.</small></details>';
 const more=document.createElement('details');more.className='lp-more';const summary=document.createElement('summary');summary.textContent='More block settings';more.appendChild(summary);while(el.edInspBody.firstChild)more.appendChild(el.edInspBody.firstChild);el.edInspBody.appendChild(more);el.edInspBody.prepend(box);
+if(b.type==='connectsignup'){
+ const eventField=more.querySelector('#edConnectEvent')?.closest('.ed-sec');
+ if(eventField)el.edInspBody.prepend(eventField);
+}
 box.querySelector('[data-lp-action=columns]').onclick=async()=>{pushHistory();if(p.layout)delete lpP(b).layout;else lpP(b).layout={group:'g'+Date.now().toString(36),column:0,ratio:60,reverse:false};await rerender();renderInspector();lpFinish('Changed layout')};
 box.querySelector('[data-lp-action=overlay]').onclick=async()=>{pushHistory();const group=p.layout?.group||('g'+Date.now().toString(36));if(!p.layout)lpP(b).layout={group,column:0,ratio:60,reverse:false};S.blocks.filter(x=>x.pilot?.layout?.group===group).forEach(x=>Object.assign(x.pilot.layout,{mode:'overlay',position:'right',placement:'edge',overlap:64,cardWidth:40,padding:24,radius:16,shadow:true,cardColor:'#ffffff'}));await rerender();renderInspector();lpFinish('Added overlapping card layout')};
 box.querySelectorAll('[data-lp]').forEach(input=>{let started=false;const mutate=()=>{if(!started){pushHistory();started=true}let k=input.dataset.lp,v=input.type==='range'||input.type==='number'?+input.value:input.value;if(k==='stampText')b.stamp=v;else if(['ratio','reverse','mode','position','placement','offsetX','offsetY','overlap','cardWidth','padding','radius','shadow','cardColor'].includes(k)){S.blocks.filter(x=>x.pilot?.layout?.group===b.pilot.layout.group).forEach(x=>x.pilot.layout[k]=['reverse','shadow'].includes(k)?v==='true':v)}else if(k==='column')b.pilot.layout.column=+v;else if(k.includes('.')){const [area,name]=k.split('.');lpP(b)[area]||={};lpP(b)[area][name]=['seconds','newTab'].includes(name)?v==='true':v;}else lpP(b)[k]=v;if(input.previousElementSibling?.tagName==='OUTPUT')input.previousElementSibling.textContent=v;lpRenderDecorations();};input.addEventListener('input',()=>{mutate();scheduleSave()});input.addEventListener('change',async()=>{mutate();started=false;await rerender();if(['mode','column'].includes(input.dataset.lp))renderInspector();lpFinish('Adjusted design')});});
@@ -220,6 +230,10 @@ saveDraft=async function(){
  try{await visualSave}catch(err){return}finally{visualSave=null}
 };
 var visualApi=api;api=async function(path,opts){
+ if(opts?.method==='POST' && path.startsWith(API+'/page/') &&
+    ['settings','schedule','restore','delete','unpublish','use-redesign'].includes(path.split('/').pop())){
+    opts={...opts,body:JSON.stringify({...JSON.parse(opts.body||'{}'),expected_updated_at:S.updatedAt})};
+ }
  if(opts?.body&&path.endsWith('/publish')){if(S.dirty)throw Error('Save your draft before publishing.');const b=JSON.parse(opts.body);b.expected_updated_at=S.updatedAt;opts={...opts,body:JSON.stringify(b)}}
  const out=await visualApi(path,opts);if(out.saved_at)S.updatedAt=out.saved_at;return out;
 };

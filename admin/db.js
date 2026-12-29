@@ -500,6 +500,7 @@ export const DB_INIT_SITE_EVENT_FIELDS_INDEX =
 export const DB_INIT_SITE_EVENT_REGISTRATIONS = `CREATE TABLE IF NOT EXISTS site_event_registrations (
   id                 INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id           TEXT NOT NULL,
+  submission_key     TEXT,
   qty                INTEGER NOT NULL DEFAULT 1,
   payment_status     TEXT NOT NULL DEFAULT 'unpaid',
   amount_due_cents   INTEGER NOT NULL DEFAULT 0,

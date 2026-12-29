@@ -1,3 +1,4 @@
+import { signupIssue } from './connect-signups.js';
 import {publicMenu,publicFooter} from './menu.js';
 import { addressBook, addressIssue, revision, verifyPublicPage, recordCheck } from './publication.js';
 import { renderPageOverview } from './workspace.js';
@@ -326,7 +327,7 @@ export function slugify(title, parentSlug = '') {
 // everything that is not a letter or a digit, which would turn `/about/beliefs`
 // into `/about-beliefs` — so a typed path is normalized per segment and its
 // slashes are kept. Returns '' when nothing usable was typed, so the caller can
-// fall back to deriving the address from the title.
+// keep the existing address.
 export function slugPath(typed) {
   const parts = String(typed || '').split('/').map((s) => s.toLowerCase()
     .replace(/&/g, ' and ')
@@ -346,34 +347,13 @@ export function uniqueSlug(slug, taken) {
   return `${slug}-${Date.now().toString(36)}`;
 }
 
-// What renaming a page means, decided in one place: the new address, and the
-// redirect rows that keep every old address working — including the old
-// addresses of any child pages, which move with their parent.
-export function pageRename(page, newTitle, allPages, desiredSlug = '') {
-  const parent = page.parent_id ? allPages.find((p) => p.id === page.parent_id) : null;
-  const taken = new Set(allPages.filter((p) => p.id !== page.id).map((p) => p.slug));
-  // An address typed by hand wins over one derived from the title — the Details
-  // drawer exists so the office can say `/visit` about a page called "Plan a
-  // Visit". It is still put through slugify, so a typed address cannot be
-  // something the router would not accept.
-  const typed = slugPath(desiredSlug);
-  const wanted = typed || slugify(newTitle, parent ? parent.slug : '');
-  // The homepage keeps its address whatever it is called.
-  const slug = page.slug === '/' ? '/' : uniqueSlug(wanted, taken);
-  const redirects = [];
-  if (slug !== page.slug) {
-    redirects.push({ from: page.slug, to: slug });
-    // A child keeps its own last segment and only moves under the new parent
-    // path. Regenerating it from the child's title would silently rename every
-    // child address as a side effect of renaming the parent.
-    for (const child of allPages.filter((p) => p.parent_id === page.id)) {
-      const segment = child.slug.split('/').filter(Boolean).pop() || '';
-      if (!segment) continue;
-      const childSlug = uniqueSlug(slug.replace(/\/+$/, '') + '/' + segment, taken);
-      if (childSlug !== child.slug) redirects.push({ from: child.slug, to: childSlug, id: child.id });
-    }
-  }
-  return { slug, redirects };
+// Titles and hierarchy never change an existing address.
+export function pageRename(page, _title, allPages, desiredSlug = '') {
+  const typed = typeof desiredSlug === 'string' && desiredSlug.trim() !== page.slug && slugPath(desiredSlug);
+  if (!typed || page.slug === '/') return { slug: page.slug, redirects: [] };
+  const taken = new Set(allPages.filter(p => p.id !== page.id).map(p => p.slug));
+  const slug = uniqueSlug(typed, taken);
+  return { slug, redirects: slug === page.slug ? [] : [{ from: page.slug, to: slug }] };
 }
 
 // ── PAGE EDITOR RESPONSE HEADERS ────────────────────────────────
@@ -683,6 +663,11 @@ ${sidebarShell('pages', currentUser, `<a href="/shared-content">Shared content</
   fields: [
     { name: 'title', label: 'Page name', value: '', required: true, placeholder: 'Plan a Visit',
       hint: 'The address is generated from this, and can be changed afterwards.' },
+    { kind: 'html', html: `<div class="tlc-field"><label class="tlc-label" for="new-parent">File under</label>
+      <select class="tlc-input" id="new-parent" name="parent_id"><option value="">Top level</option>
+      ${parentChoices('',all).filter(p=>!outboundUrl(p) && p.slug !== '/').map(p=>
+        `<option value="${escapeHtml(p.id)}">${escapeHtml(p.title)} · ${escapeHtml(p.slug)}</option>`).join('')}</select>
+      <p class="tlc-hint">Choose a ministry or another page to create a subpage. Check menu links in Page settings before publishing.</p></div>` },
     // Four options is four chips. A select would hide three of them behind a
     // click, on the one decision this screen exists to ask.
     { kind: 'chips', name: 'starter', label: 'Starts as', value: STARTERS[0].key,
@@ -705,9 +690,10 @@ ${sidebarShell('pages', currentUser, `<a href="/shared-content">Shared content</
     ...(detailsClash ? [{ kind: 'html', html: `<div class="alert alert-error" style="margin:0 0 14px;"><strong>${escapeHtml(detailsClash.link)} is already taken.</strong> ${detailsClash.reason === 'address'
       ? `It is the real address of the ${escapeHtml(detailsClash.withTitle)} page, so this short link is switched off — the real page keeps the address.`
       : `The ${escapeHtml(detailsClash.withTitle)} page wants it too, so neither short link works until one of them is changed. Nothing is guessed.`}</div>` }] : []),
+    { kind: 'html', html: `<input type="hidden" name="updated_at" value="${escapeHtml(detailsPage.updated_at || '')}">` },
     { name: 'title', label: 'Page name', value: detailsPage.title || '', required: true },
     { name: 'slug', label: 'Address', value: detailsPage.slug || '', required: true,
-      hint: 'Renaming writes a 301 from the old address automatically, so anything already linking here keeps working.' },
+      hint: 'Renaming keeps this address. Edit it here to change it. Old links redirect.' },
     { name: 'short_link', label: 'Short link', value: detailsPage.short_link || '',
       placeholder: (detailsDerived || '').replace(/^\/+/, ''),
       hint: `Generated from the last part of the address${detailsDerived ? ` — which gives ${detailsDerived}` : ''}. Both work. Clear it to switch off.` },
@@ -740,7 +726,7 @@ ${sidebarShell('pages', currentUser, `<a href="/shared-content">Shared content</
     // A ministry leader edits their pages' words, not the site's shape.
     if (ownOnly) return denied();
     const all = await env.DB.prepare(
-      'SELECT id, title, menu_label, slug, parent_id, status, short_link, external_url FROM pages'
+      'SELECT id, title, menu_label, slug, parent_id, status, short_link, external_url, updated_at FROM pages'
     ).all().catch(() => ({ results: [] }));
     const page = (all.results || []).find((p) => p.id === id);
     if (!page) return new Response('Not found', { status: 404 });
@@ -759,29 +745,21 @@ ${sidebarShell('pages', currentUser, `<a href="/shared-content">Shared content</
     const extRaw = String(form.get('external_url') || '').trim().slice(0, 500);
     const ext = /^https?:\/\/\S+$/i.test(extRaw) ? extRaw : '';
 
-    // The address. Changing it writes a 301 from the old one, which is what
-    // makes renaming safe: an address already in a bulletin keeps working.
-    const wantSlug = String(form.get('slug') || '').trim();
-    let slug = page.slug;
-    if (wantSlug && wantSlug !== page.slug) {
-      const renamed = pageRename(page, title, all.results || [], wantSlug);
-      for (const change of renamed.redirects) {
-        const issue = await addressIssue(env.DB, change.id || id, change.to);
-        if (issue) return new Response(issue, { status: 409 });
-      }
-      slug = renamed.slug;
-      const now = new Date().toISOString();
-      for (const r of renamed.redirects) {
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO page_redirects (from_slug, to_slug, created_at) VALUES (?, ?, ?)'
-        ).bind(r.from, r.to, now).run().catch(() => {});
-        // A child moves with its parent, so its own address changes too.
-        if (r.id) await env.DB.prepare('UPDATE pages SET slug = ? WHERE id = ?').bind(r.to, r.id).run().catch(() => {});
-      }
+    const stale = () => new Response('This page changed. Reload before saving.', { status: 409 });
+    if (form.has('updated_at') && form.get('updated_at') !== (page.updated_at || '')) return stale();
+    const { slug, redirects } = pageRename(page, title, all.results, form.get('slug'));
+    if (redirects.length) {
+      const issue = await addressIssue(env.DB, id, slug);
+      if (issue) return new Response(issue, { status: 409 });
     }
-
-    await env.DB.prepare('UPDATE pages SET title = ?, slug = ?, short_link = ?, external_url = ? WHERE id = ?')
-      .bind(title, slug, short || null, ext || null, id).run();
+    const now = new Date(Math.max(Date.now(), (Date.parse(page.updated_at) || 0) + 1)).toISOString();
+    const saved = await env.DB.prepare('UPDATE pages SET title = ?, slug = ?, short_link = ?, external_url = ?, updated_at = ?, updated_by = ? WHERE id = ? AND updated_at IS ?')
+      .bind(title, slug, short || null, ext || null, now, currentUser?.username || '', id, page.updated_at).run();
+    if (!saved.meta?.changes) return stale();
+    if (redirects.length) {
+      await env.DB.prepare('INSERT OR REPLACE INTO page_redirects (from_slug, to_slug, created_at) VALUES (?, ?, ?)').bind(page.slug, slug, now).run();
+      await env.DB.prepare('UPDATE page_redirects SET to_slug = ? WHERE to_slug = ?').bind(slug, page.slug).run();
+    }
     await logAudit(env.DB, currentUser, 'update', 'page', id, title,
       { title: page.title, slug: page.slug, short_link: page.short_link, external_url: page.external_url },
       { title, slug, short_link: short || null, external_url: ext || null });
@@ -859,14 +837,22 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       if (!clash) break;
       id = 'page-' + Math.random().toString(36).slice(2, 8);
     }
-    const slug = uniqueSlug(slugify(title), await addressBook(env.DB));
+    const parentId = String(form.get('parent_id') || '') || null;
+    let parent;
+    if (parentId) {
+      const { results } = await env.DB.prepare('SELECT id, parent_id, slug, external_url FROM pages').all();
+      parent = results.find(p => p.id === parentId);
+      if (!parent || parent.slug === '/' || outboundUrl(parent) || !canFileUnder(id,parentId,results))
+        return new Response('Choose a different parent page.', {status:400});
+    }
+    const slug = uniqueSlug(slugify(title, parent?.slug), await addressBook(env.DB));
     const blocks = sanitizeBlocks(starterBlocks(title, starter.key));
     // status 'draft' and out of the menu: a new page is never live by
     // accident, whatever it was started from.
     await env.DB.prepare(
       "INSERT INTO pages (id, title, menu_label, slug, parent_id, sort, template, status, in_menu, seo_description, blocks, updated_at, updated_by) " +
-      "VALUES (?, ?, '', ?, NULL, 999, 'standard', 'draft', 0, '', ?, ?, ?)"
-    ).bind(id, title, slug, JSON.stringify(blocks), now, currentUser?.username || '').run();
+      "VALUES (?, ?, '', ?, ?, 999, 'standard', 'draft', 0, '', ?, ?, ?)"
+    ).bind(id, title, slug, parentId, JSON.stringify(blocks), now, currentUser?.username || '').run();
     await logAudit(env.DB, currentUser, 'create', 'page', id, title, null, { title, slug, starter: starter.key });
     return new Response('', { status: 302, headers: { Location: `/pages/${id}/edit?tab=page` } });
   }
@@ -878,7 +864,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if(!row)return new Response('Not found',{status:404});
     if(!owns(row))return denied();
     const blocks=sanitizeBlocks(parseBlocks(row.blocks));
-    const markup=renderPage(blocks,{editing:false,slug:id,withCss:true,data:await editorShared.editorPageData(env,editorShared.ctx),...await editorShared.pageLayoutContext(env,'/pages/api',id)});
+    const markup=renderPage(blocks,{editing:false,preview:true,slug:id,withCss:true,data:await editorShared.editorPageData(env,editorShared.ctx),...await editorShared.pageLayoutContext(env,'/pages/api',id)});
     return new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Draft preview — '+escapeHtml(row.title)+'</title><link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Sans+3:wght@300;400;500;600;700;800&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&display=swap" rel="stylesheet"><style>body{margin:0;background:#fbf8f3}*{box-sizing:border-box}.draft-preview{max-width:1080px;margin:auto}nav{padding:16px;background:#e8efec;font:14px system-ui}</style></head><body><nav>Draft preview · Not published · <a href="/pages/'+encodeURIComponent(id)+'/edit">Back to editor</a></nav><main class="draft-preview">'+markup.replace(/(src|poster)="\/images\//g,'$1="https://timothystl.org/images/')+'</main></body></html>',{headers:EDITOR_HEADERS});
   }
 
@@ -926,9 +912,25 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if (!row) return jsonResponse({ error: 'Not found' }, 404);
     if (!owns(row)) return jsonResponse({ error: 'This page is not yours to edit.' }, 403);
     // A ministry leader edits the page; they do not restructure the site.
-    if (ownOnly && (action === '/settings' || action === '/delete')) {
+    if (ownOnly && ['/settings','/delete','/use-redesign'].includes(action)) {
       return jsonResponse({ error: 'Only the office can rename, move or delete a page.' }, 403);
     }
+
+    const conflict = () => jsonResponse({error:'This page changed in another tab. Reload to review the latest version.'},409);
+    const version = row.updated_at || '';
+    const nextVersion = () => new Date(Math.max(Date.now(),(Date.parse(version)||0)+1)).toISOString();
+    // Legacy callers have no client timestamp. Still protect the interval
+    // between reading the row (including its owner) and committing the edit.
+    if(method==='POST' && ['/settings','/delete','/schedule','/restore','/unpublish','/use-redesign'].includes(action)){
+      const intent = await request.clone().json().catch(()=>({}));
+      if(intent.expected_updated_at!==undefined && intent.expected_updated_at!==version)return conflict();
+    }
+    const changesLocks = blocks => {
+      if(!ownOnly)return false;
+      const locks=list=>list.filter(b=>b.locked).map(b=>b.id+':'+b.type).sort();
+      return JSON.stringify(locks(blocks))!==JSON.stringify(locks(sanitizeBlocks(parseBlocks(row.blocks))));
+    };
+    const lockedError = () => jsonResponse({error:'Only the church office can remove, replace or unlock a protected block.'},403);
 
     if (action === '/verify' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
@@ -1002,9 +1004,6 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     }
 
     // Page settings: name, address, menu placement, layout, search summary.
-    // Renaming regenerates the address and writes a redirect from the old
-    // one, so the one thing a well-meaning volunteer can break — an inbound
-    // link — is handled rather than left to be remembered.
     if (action === '/settings' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const all = (await env.DB.prepare('SELECT id, title, menu_label, slug, parent_id, sort, in_menu FROM pages')
@@ -1012,21 +1011,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       const before = pageSettings(row);
 
       const title = cleanText(body.title, 80) || row.title;
-      // Only a real rename regenerates the address, so retyping the same
-      // name — or editing anything else — never moves the page.
-      let slug = row.slug;
-      let redirects = [];
-      if (typeof body.slug === 'string' && body.slug.trim() && body.slug.trim() !== row.slug && row.slug !== '/') {
-        // An address typed by hand is still cleaned and made unique.
-        const taken = new Set(all.filter((p) => p.id !== row.id).map((p) => p.slug));
-        slug = uniqueSlug(slugPath(body.slug) || row.slug, taken);
-        if (slug !== row.slug) redirects.push({ from: row.slug, to: slug });
-      } else if (title !== row.title) {
-        const r = pageRename(Object.assign({}, row, { parent_id: body.parent_id === undefined ? row.parent_id : body.parent_id }), title, all);
-        slug = r.slug;
-        redirects = r.redirects;
-      }
-
+      const { slug, redirects } = pageRename(row, title, all, body.slug);
       for (const change of redirects) {
         const issue = await addressIssue(env.DB, change.id || pageId, change.to);
         if (issue) return jsonResponse({ error: issue }, 409);
@@ -1045,11 +1030,12 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       // template in force at the moment — switching layout must not lose a
       // value chosen under the other one.
       const asideTop = body.aside_top === undefined ? (row.aside_top || 0) : snapSpace(body.aside_top);
-      const nowIso = new Date().toISOString();
+      const nowIso = nextVersion();
 
-      await env.DB.prepare(
-        'UPDATE pages SET title = ?, slug = ?, parent_id = ?, template = ?, in_menu = ?, seo_description = ?, owner_username = ?, aside_top = ?, updated_at = ?, updated_by = ? WHERE id = ?'
-      ).bind(title, slug, parentId, template, inMenu, seo, owner || null, asideTop, nowIso, currentUser?.username || '', pageId).run();
+      const written = await env.DB.prepare(
+        'UPDATE pages SET title = ?, slug = ?, parent_id = ?, template = ?, in_menu = ?, seo_description = ?, owner_username = ?, aside_top = ?, updated_at = ?, updated_by = ? WHERE id = ? AND updated_at IS ?'
+      ).bind(title, slug, parentId, template, inMenu, seo, owner || null, asideTop, nowIso, currentUser?.username || '', pageId,row.updated_at).run();
+      if(!written.meta?.changes)return conflict();
 
       for (const r of redirects) {
         if (r.id) await env.DB.prepare('UPDATE pages SET slug = ? WHERE id = ?').bind(r.to, r.id).run();
@@ -1097,8 +1083,9 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       if (row.locked) return jsonResponse({ error: 'This page is part of the site structure and cannot be deleted.' }, 400);
       // Children would be stranded with no parent and no menu entry, so
       // they come up a level rather than disappearing with it.
-      await env.DB.prepare('UPDATE pages SET parent_id = NULL WHERE parent_id = ?').bind(pageId).run();
-      await env.DB.prepare('DELETE FROM pages WHERE id = ?').bind(pageId).run();
+      const removed = await env.DB.prepare('DELETE FROM pages WHERE id = ? AND updated_at IS ?').bind(pageId,row.updated_at).run();
+      if(!removed.meta?.changes)return conflict();
+      await env.DB.prepare('UPDATE pages SET parent_id = NULL, updated_at = ? WHERE parent_id = ?').bind(nextVersion(),pageId).run();
       await env.DB.prepare('DELETE FROM page_redirects WHERE to_slug = ?').bind(row.slug).run();
       await logAudit(env.DB, currentUser, 'delete', 'page', pageId, row.title, pageSettings(row), null);
       return jsonResponse({ ok: true });
@@ -1119,16 +1106,12 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       // Locked blocks belong to the site's design rather than to the page.
       // A ministry leader can edit around one but cannot remove it, so a
       // save that drops one is refused rather than quietly accepted.
-      if (ownOnly) {
-        const kept = new Set(blocks.map((b) => b.id));
-        const lost = sanitizeBlocks(parseBlocks(row.blocks)).filter((b) => b.locked && !kept.has(b.id));
-        if (lost.length) return jsonResponse({ error: 'That part of the page is set by the church office and cannot be removed.' }, 403);
-      }
+      if(changesLocks(blocks))return lockedError();
       const changes = (Array.isArray(body.changes) ? body.changes : []).slice(0, 24).map((c) => String(c).slice(0, 160));
-      const nowIso = new Date().toISOString();
-      const saved = await env.DB.prepare('UPDATE pages SET blocks = ?, change_log = ?, updated_at = ?, updated_by = ? WHERE id = ?'+(guarded?" AND COALESCE(updated_at,'') = ?":''))
-        .bind(JSON.stringify(blocks), JSON.stringify(changes), nowIso, currentUser?.username || '', pageId,...(guarded?[body.expected_updated_at]:[])).run();
-      if(guarded&&!saved.meta?.changes)return jsonResponse({error:'This page changed while saving. Reload before trying again.'},409);
+      const nowIso = nextVersion();
+      const saved = await env.DB.prepare('UPDATE pages SET blocks = ?, change_log = ?, updated_at = ?, updated_by = ? WHERE id = ? AND updated_at IS ?')
+        .bind(JSON.stringify(blocks), JSON.stringify(changes), nowIso, currentUser?.username || '', pageId,row.updated_at).run();
+      if(!saved.meta?.changes)return jsonResponse({error:'This page changed while saving. Reload before trying again.'},409);
       const after = Object.assign({}, row, { blocks: JSON.stringify(blocks) });
       return jsonResponse({ ok: true, saved_at: nowIso, status: pageEditorStatus(after), blocks });
     }
@@ -1141,6 +1124,8 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         if (row.external_url) return jsonResponse({error:'This address links to another website. Remove the external link in Page details first.'},409);
         const blocks = sanitizeBlocks(action === '/publish' && Array.isArray(plan.blocks) ? plan.blocks : parseBlocks(row.blocks));
         if (!row.title.trim() || !blocks.length) return jsonResponse({error:'Add a page title and at least one block first.'},400);
+        const signupError = await signupIssue(env, blocks);
+        if (signupError) return jsonResponse({error:signupError},400);
         if (action === '/schedule' && editorShared.missingNativeForm(pageId, blocks)) return jsonResponse({error:'Restore the required form before scheduling.'},400);
       }
     }
@@ -1157,6 +1142,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       }
 
       const blocks = sanitizeBlocks(body.blocks && body.blocks.length ? body.blocks : parseBlocks(row.blocks));
+      if(changesLocks(blocks))return lockedError();
       // ⚠ THE ACTUAL GUARD, NOT JUST THE DISABLED BUTTON. Prayer and
       // Contact may publish only while their real, spam-screened form
       // block is still among what is being published — a crafted POST
@@ -1168,11 +1154,11 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         return jsonResponse({ error: `This page needs its ${need.label || 'form'} block before it can publish — the real, spam-screened form must stay on the page.` }, 400);
       }
       const json = JSON.stringify(blocks);
-      const nowIso = new Date().toISOString();
+      const nowIso = nextVersion();
       const saved = await env.DB.prepare(
-        "UPDATE pages SET blocks = ?, published_blocks = ?, status = 'published', publish_at = NULL, live_check = 'queued', change_log = '[]', updated_at = ?, updated_by = ? WHERE id = ?"+(guarded?" AND COALESCE(updated_at,'') = ?":'')
-      ).bind(json, json, nowIso, currentUser?.username || '', pageId,...(guarded?[body.expected_updated_at]:[])).run();
-      if(guarded&&!saved.meta?.changes)return jsonResponse({error:'This page changed while publishing. Reload before trying again.'},409);
+        "UPDATE pages SET blocks = ?, published_blocks = ?, status = 'published', publish_at = NULL, live_check = 'queued', change_log = '[]', updated_at = ?, updated_by = ? WHERE id = ? AND updated_at IS ?"
+      ).bind(json, json, nowIso, currentUser?.username || '', pageId,row.updated_at).run();
+      if(!saved.meta?.changes)return jsonResponse({error:'This page changed while publishing. Reload before trying again.'},409);
       await env.DB.prepare('INSERT INTO page_revisions (page_id, blocks, note, created_at, created_by) VALUES (?, ?, ?, ?, ?)')
         .bind(pageId, json, 'Published', nowIso, currentUser?.username || 'staff').run();
       await logAudit(env.DB, currentUser, 'publish', 'page', pageId, row.title, null, { blocks: blocks.length });
@@ -1195,10 +1181,11 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     // the confirm dialog in the editor says so in as many words.
     if (action === '/unpublish' && method === 'POST') {
       if (row.published_blocks == null) return jsonResponse({ error: 'This page is not published.' }, 400);
-      const nowIso = new Date().toISOString();
-      await env.DB.prepare(
-        "UPDATE pages SET published_blocks = NULL, status = 'draft', live_check = NULL, publish_at = NULL, updated_at = ?, updated_by = ? WHERE id = ?"
-      ).bind(nowIso, currentUser?.username || '', pageId).run();
+      const nowIso = nextVersion();
+      const removed=await env.DB.prepare(
+        "UPDATE pages SET published_blocks = NULL, status = 'draft', live_check = NULL, publish_at = NULL, updated_at = ?, updated_by = ? WHERE id = ? AND updated_at IS ?"
+      ).bind(nowIso, currentUser?.username || '', pageId,row.updated_at).run();
+      if(!removed.meta?.changes)return conflict();
       await logAudit(env.DB, currentUser, 'unpublish', 'page', pageId, row.title,
         { blocks: sanitizeBlocks(parseBlocks(row.published_blocks)).length }, null);
       return jsonResponse({ ok: true, status: 'draft', saved_at: nowIso });
@@ -1207,26 +1194,22 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     // Schedule: the cron handler promotes the draft when it comes due.
     if (action === '/schedule' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
-      if (!body.publish_at) {
-        await env.DB.prepare('UPDATE pages SET publish_at = NULL WHERE id = ?').bind(pageId).run();
-        const after = Object.assign({}, row, { publish_at: null });
-        return jsonResponse({ ok: true, status: pageEditorStatus(after), publish_at: null });
-      }
-      const when = new Date(body.publish_at);
-      if (isNaN(when.getTime()) || when.getTime() < Date.now() - 60000) {
-        return jsonResponse({ error: 'Pick a date and time in the future.' }, 400);
-      }
-      await env.DB.prepare('UPDATE pages SET publish_at = ? WHERE id = ?').bind(when.toISOString(), pageId).run();
-      return jsonResponse({ ok: true, status: 'scheduled', publish_at: when.toISOString() });
+      const when=body.publish_at ? new Date(body.publish_at) : null;
+      if(when && (isNaN(when.getTime()) || when.getTime()<Date.now()-60000))return jsonResponse({error:'Pick a date and time in the future.'},400);
+      const saved_at=nextVersion(), publish_at=when?.toISOString() || null;
+      const scheduled=await env.DB.prepare('UPDATE pages SET publish_at = ?, updated_at = ? WHERE id = ? AND updated_at IS ?')
+        .bind(publish_at,saved_at,pageId,row.updated_at).run();
+      if(!scheduled.meta?.changes)return conflict();
+      return jsonResponse({ok:true,status:pageEditorStatus({...row,publish_at}),publish_at,saved_at});
     }
 
     if (action === '/revisions' && method === 'GET') {
       const rows = await env.DB.prepare(
-        'SELECT id, created_at, created_by, blocks FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 20'
+        'SELECT id, created_at, created_by, note, blocks FROM page_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 20'
       ).bind(pageId).all().catch(() => ({ results: [] }));
       return jsonResponse({
         revisions: (rows.results || []).map((r) => ({
-          id: r.id, published_at: r.created_at, published_by: r.created_by, count: parseBlocks(r.blocks).length,
+          id: r.id, published_at: r.created_at, published_by: r.created_by, note:r.note, count: parseBlocks(r.blocks).length,
         })),
       });
     }
@@ -1239,9 +1222,18 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         .bind(Number(body.id) || 0, pageId).first();
       if (!rev) return jsonResponse({ error: 'Not found' }, 404);
       const blocks = sanitizeBlocks(parseBlocks(rev.blocks));
-      const restoredAt = new Date().toISOString();
-      await env.DB.prepare('UPDATE pages SET blocks = ?, updated_at = ? WHERE id = ?')
-        .bind(JSON.stringify(blocks), restoredAt, pageId).run();
+      if(!blocks.length)return jsonResponse({error:'This version contains no usable blocks.'},400);
+      if(changesLocks(blocks))return lockedError();
+      const restoredAt = nextVersion();
+      const updated=env.DB.prepare(`UPDATE pages SET blocks = ?, updated_at = ?, updated_by = ?, publish_at = NULL,
+        change_log = '["Restored earlier draft"]' WHERE id = ? AND updated_at IS ?`)
+        .bind(JSON.stringify(blocks), restoredAt,currentUser.username,pageId,row.updated_at);
+      const backup=env.DB.prepare(`INSERT INTO page_revisions(page_id,blocks,note,created_at,created_by)
+        SELECT id,blocks,'Before restore',?,? FROM pages WHERE id=? AND updated_at IS ? AND blocks IS NOT NULL AND blocks!='[]'`)
+        .bind(restoredAt,currentUser.username,pageId,row.updated_at);
+      const [,saved]=await env.DB.batch([backup,updated]);
+      if(!saved.meta?.changes)return conflict();
+      await logAudit(env.DB,currentUser,'update','page',pageId,row.title,null,{restored:Number(body.id)});
       return jsonResponse({
         ok: true, blocks, saved_at: restoredAt,
         html: renderPage(blocks, Object.assign({
@@ -1277,20 +1269,22 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         await env.DB.prepare(
           'INSERT INTO page_revisions (page_id, blocks, note, created_at, created_by) VALUES (?, ?, ?, ?, ?)'
         ).bind(pageId, JSON.stringify(current), 'Before the redesigned layout was applied',
-               new Date().toISOString(), currentUser.username).run().catch(() => {});
+               new Date().toISOString(), currentUser.username).run();
       }
 
       const blocks = sanitizeBlocks(fresh);
       // The DRAFT only. published_blocks is untouched, so the live page is
       // exactly what it was until somebody presses Publish — the same rule
       // every seed in this repo follows.
-      await env.DB.prepare('UPDATE pages SET blocks = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-        .bind(JSON.stringify(blocks), new Date().toISOString(), currentUser.username, pageId).run();
+      const saved_at=nextVersion();
+      const saved=await env.DB.prepare('UPDATE pages SET blocks = ?, updated_at = ?, updated_by = ?, publish_at = NULL WHERE id = ? AND updated_at IS ?')
+        .bind(JSON.stringify(blocks),saved_at,currentUser.username,pageId,row.updated_at).run();
+      if(!saved.meta?.changes)return conflict();
       await logAudit(env.DB, currentUser, 'update', 'page', pageId, row.title || pageId,
         { blocks: current.length + ' blocks' },
         { blocks: blocks.length + ' blocks', layout: 'the redesigned layout' });
       return jsonResponse({
-        ok: true, blocks,
+        ok: true, blocks, saved_at,
         html: renderPage(blocks, Object.assign({
           editing: true, slug: row.id, withCss: true, data: await editorShared.editorPageData(env, editorShared.ctx),
         }, await editorShared.pageLayoutContext(env, '/pages/api', row.id))),

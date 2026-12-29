@@ -884,8 +884,13 @@ export const BLOCK_DEFS = {
     itemPlaceholders: { title: 'Partner name', url: 'Link (optional)', meta: 'Logo image URL' },
     defaultItems: [{ title: 'Partner name', url: '', meta: '' }],
   },
+  connectsignup: {
+    label: 'Connect event signup', glyph: '◉',
+    defaults: { title: 'Sign up', body: '', eventId: '', spaceAbove: 24, spaceBelow: 24 },
+    eventRef: true, richBody: true, align: true,
+  },
   form: {
-    label: 'Signup form', glyph: '◉',
+    label: 'Google Form embed', glyph: '◉',
     defaults: { title: 'Sign up', body: 'Fill this in and the office will be in touch.', spaceAbove: 24, spaceBelow: 24, url: '' },
     // ⚠ embedGate: this had the same gap Calendar's "other embed" fallback
     // did — an arbitrary https address, iframed with no check on where it
@@ -1471,7 +1476,7 @@ export const GROUPS = [
   // Forms and things somebody signs up for or reads. `registration`,
   // `marketapp` and `marketfacts` all live here too — a market application
   // is a form like any other, even though the word "market" suggests money.
-  { name: 'Sign up',   types: ['form', 'signup', 'newsletter', 'letter', 'newsletterarchive', 'portal', 'registration', 'marketapp', 'marketfacts', 'prayerform', 'contactform'] },
+  { name: 'Sign up',   types: ['connectsignup', 'form', 'signup', 'newsletter', 'letter', 'newsletterarchive', 'portal', 'registration', 'marketapp', 'marketfacts', 'prayerform', 'contactform'] },
   // The actual money blocks — nothing here asks for anything but an amount.
   // `giving` and `amounts` join `give` rather than starting a group of two
   // that would read on every other page as a broken, near-empty section.
@@ -2385,7 +2390,7 @@ export const STARTERS = [
     build: (title) => [
       newBlock('hero', { title: title || 'Sign up', eyebrow: '' }),
       newBlock('text', { body: '<p>What this is, who it is for, and when it happens.</p>' }),
-      newBlock('form'),
+      newBlock('connectsignup'),
     ],
   },
 ];
@@ -4273,8 +4278,9 @@ const NATIVE_FORM_SCRIPT = '<script>' + `
   (function () {
     if (window.__tlcNativeFormWired) return;
     window.__tlcNativeFormWired = 1;
-    var ENDPOINTS = { prayer: 'https://admin.timothystl.org/api/prayer', contact: 'https://admin.timothystl.org/api/contact' };
+    var ENDPOINTS = { connectsignup: 'https://admin.timothystl.org/api/connect-signup', prayer: 'https://admin.timothystl.org/api/prayer', contact: 'https://admin.timothystl.org/api/contact' };
     var SUCCESS = {
+      connectsignup: 'You’re signed up. Thank you!',
       prayer: 'Your request has been received. Our pastoral staff will pray for you.',
       contact: 'Message sent! We\\'ll be in touch.'
     };
@@ -4306,7 +4312,7 @@ const NATIVE_FORM_SCRIPT = '<script>' + `
       if (hp && hp.value) { form.reset(); return; }
       var msgEl = form.querySelector('[name="message"]');
       var msgVal = msgEl ? msgEl.value.trim() : '';
-      if (!msgVal) { showErr(alertEl, kind === 'prayer' ? 'Please share your prayer request.' : 'Please enter a message.'); return; }
+      if (kind !== 'connectsignup' && !msgVal) { showErr(alertEl, kind === 'prayer' ? 'Please share your prayer request.' : 'Please enter a message.'); return; }
       if (kind === 'contact') {
         var nameEl = form.querySelector('[name="name"]');
         if (!nameEl || !nameEl.value.trim()) { showErr(alertEl, 'Please enter your name.'); return; }
@@ -4324,9 +4330,11 @@ const NATIVE_FORM_SCRIPT = '<script>' + `
       }).then(function (res) {
         if (!res.ok || res.d.error) throw new Error(res.d.error || 'Server error');
         form.reset();
-        if (alertEl) { alertEl.style.cssText = okStyle; alertEl.textContent = SUCCESS[kind]; }
-      }).catch(function () {
-        showErr(alertEl, FALLBACK[kind]);
+        if (alertEl) { alertEl.style.cssText = okStyle; alertEl.textContent = kind === 'connectsignup' && res.d.existing
+          ? 'This email is already on the roster. Contact the office to change the number attending.'
+          : SUCCESS[kind]; }
+       }).catch(function (err) {
+        showErr(alertEl, kind === 'connectsignup' ? (err.message || 'Please try again.') : FALLBACK[kind]);
       }).then(function () {
         if (btn) { btn.disabled = false; btn.textContent = label; }
       });
@@ -5037,6 +5045,10 @@ const REGISTRATION_SCRIPT = '<script>' + MARKET_PRICING_JS + `
 
       var fd = new FormData(form);
       fd.append('event_id', cfg.eventId || '');
+      if(window.crypto && window.crypto.randomUUID){
+        if(!form.dataset.submissionKey)form.dataset.submissionKey=window.crypto.randomUUID();
+        fd.append('submission_key',form.dataset.submissionKey);
+      }
       if (window.tlcFormToken) fd.append('form_token', window.tlcFormToken);
 
       fetch('https://admin.timothystl.org/api/events/register', { method: 'POST', body: fd })
@@ -6217,6 +6229,25 @@ function renderInner(b, opts) {
       inner = '';
     }
     return `<div class="tlcb-panel">${renderHead(opts, b)}${renderBody(opts, b, def)}${inner}</div>`;
+  }
+
+  if (t === 'connectsignup') {
+    const head = renderHead(opts,b) + renderBody(opts,b,def);
+    if (opts.editing || opts.preview) return `<div class="tlcb-panel">${head}<div class="tlcb-stack">
+      <span class="tlcb-note">${b.eventId ? 'Connect event #' + esc(b.eventId) : 'Choose a Connect event in the panel.'}</span>
+      <span>Name · Email · Phone · Number attending</span><span class="tlcb-btn">Sign up</span></div></div>`;
+    if (!b.eventId) return '';
+    return `<div class="tlcb-panel">${head}
+      <form method="post" data-tlc-native-form="connectsignup" style="max-width:560px">
+        <div role="status" class="tlcb-nf-alert" style="display:none"></div>
+        <input type="hidden" name="event_id" value="${esc(b.eventId)}">
+        <label class="form-group form-label">Name<input class="form-input" name="name" autocomplete="name" maxlength="100" required></label>
+        <label class="form-group form-label">Email<input class="form-input" type="email" name="email" autocomplete="email" required></label>
+        <label class="form-group form-label">Phone<input class="form-input" type="tel" name="phone" autocomplete="tel" required></label>
+        <label class="form-group form-label">Number attending, including you<input class="form-input" name="attending" type="number" min="1" max="999" value="1" required></label>
+        <input name="website" hidden tabindex="-1" autocomplete="off">
+        <button type="submit" class="btn btn-primary">Sign up</button>
+      </form></div>${NATIVE_FORM_SCRIPT}`;
   }
 
   if (t === 'prayerform' || t === 'contactform') {

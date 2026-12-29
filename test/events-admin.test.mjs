@@ -492,11 +492,16 @@ group('registration closed, and capacity');
 
   // Reopen with a cap of 1, no waitlist.
   await callForm(env, `/events/${id}/settings`, { cookie, formData: new URLSearchParams({ name: 'x', status: 'live', registration_open: '1', registration_cap: '1', waitlist_enabled: '0' }) });
-  const submit = async () => worker.fetch(new Request('https://admin.timothystl.org/api/events/register', {
-    method: 'POST', headers: new Headers({ origin: 'https://timothystl.org' }), body: (() => { const f = new FormData(); f.set('event_id', id); f.set('qty', '1'); return f; })(),
+  const submit = async (key) => worker.fetch(new Request('https://admin.timothystl.org/api/events/register', {
+    method: 'POST', headers: new Headers({ origin: 'https://timothystl.org' }), body: (() => { const f = new FormData(); f.set('event_id', id); f.set('qty', '1'); if(key)f.set('submission_key',key); return f; })(),
   }), env, ctx);
-  const first = await submit();
+  const key=crypto.randomUUID();
+  const first = await submit(key);
   eq(first.status, 200, 'the first registration fills the one spot');
+  const repeat=await submit(key);
+  eq(repeat.status,200,'replaying the last place succeeds without reserving twice');
+  eq((await repeat.json()).id,(await first.json()).id,'retry returns the same registration');
+  eq(db.prepare('SELECT COUNT(*) AS n FROM site_event_registrations WHERE event_id=?').get(id).n,1,'a retry consumes one place');
   const second = await submit();
   eq(second.status, 409, 'a second registration against a cap of 1 with no waitlist is refused');
 

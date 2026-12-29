@@ -1,3 +1,4 @@
+import { signupIssue } from './connect-signups.js';
 // Ministries admin: the ministry list, the retired old block editor's compat
 // shims, the metadata screen (core value + posts toggle -- everything else
 // moved to the Site Editor), and the per-ministry posts feed. Moved out of
@@ -145,6 +146,8 @@ ${escapeHtml(reason)} Nothing entered in the old editor appeared on the public w
     if (!row) return jsonResponse({ error: 'Not found' }, 404);
     const body = await request.json().catch(() => ({}));
     const blocks = sanitizeBlocks(body.blocks && body.blocks.length ? body.blocks : parseBlocks(row.blocks));
+    const issue = await signupIssue(env,blocks);
+    if (issue) return jsonResponse({error:issue},400);
     const json = JSON.stringify(blocks);
     const nowIso = new Date().toISOString();
     await env.DB.prepare(
@@ -187,6 +190,8 @@ ${escapeHtml(reason)} Nothing entered in the old editor appeared on the public w
       await env.DB.prepare('UPDATE youth_pages SET publish_at = NULL, page_status = ? WHERE slug = ?').bind(back, slug).run();
       return jsonResponse({ ok: true, status: back, publish_at: null });
     }
+    const issue = await signupIssue(env,sanitizeBlocks(parseBlocks(row.blocks)));
+    if (issue) return jsonResponse({error:issue},400);
     const when = new Date(body.publish_at);
     if (isNaN(when.getTime()) || when.getTime() < Date.now() - 60000) {
       return jsonResponse({ error: 'Pick a date and time in the future.' }, 400);
