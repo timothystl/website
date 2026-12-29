@@ -12,7 +12,7 @@
      can draw the site in whatever pair is published — a preview in the admin's
      own fonts is the same class of lie the preview exists to end. Nothing in
      the admin's own furniture uses them. -->
-<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Source+Sans+3:wght@300;400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Sans+3:wght@300;400;500;600;700;800&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&display=swap" rel="stylesheet">
 <style>
 /* ── Editor chrome ────────────────────────────────────────────────────────
    Colors and type come from the live site's palette (see CLAUDE.md → Design
@@ -45,6 +45,7 @@ body.lp-editor .lp-tools button{font-size:13px;min-height:36px}
 body.lp-editor .lp-tools label[hidden]{display:none}
 @media(max-width:800px){body.lp-editor .lp-tools{flex-wrap:nowrap;overflow-x:auto;flex:none}body.lp-editor .lp-tools button{white-space:nowrap;min-height:44px}body.lp-editor .ed-top{gap:6px;padding:0 8px}}
 @media(max-width:900px){
+ body.lp-editor .ed-canvas{padding-inline:0}
  body.lp-editor .ed-top{height:auto;min-height:56px;flex-wrap:wrap;gap:4px;padding:5px 8px}
  body.lp-editor .ed-top .ed-undo{font-size:0;width:40px;height:44px;padding:0}
  body.lp-editor #edUndo:before,body.lp-editor #edRedo:before{content:'↺';font-size:21px}
@@ -120,14 +121,32 @@ body.lp-editor .lp-tools label[hidden]{display:none}
 .ed-rail-empty{padding:22px 12px;border:1.5px dashed #C4CEDF;border-radius:10px;text-align:center;font-size:12.5px;color:#8A8898;line-height:1.5;}
 .ed-rail-f{padding:12px;border-top:1px solid #DDE3ED;text-align:center;font-size:11.5px;color:#8A8898;}
 
+/* Page setup */
+.ed-setup{display:grid;gap:7px;min-width:0}
+.ed-setup>.ed-lab:not(:first-child){margin-top:6px}
+.ed-setup summary{cursor:pointer;font:600 14px/1.4 system-ui;color:#174e64;padding:8px 0;overflow-wrap:anywhere}
+.ed-structure summary{padding:10px;border:1px solid #bdced6;border-radius:8px;background:white}
+.ed-structure[open] input{margin:8px 0}
+.ed-structure .ed-menu-opt[hidden]{display:none}
+.ed-structure .ed-menu-opt{overflow-wrap:anywhere;min-height:38px}
+.ed-nav-summary{background:#F2F6FA;border-radius:9px;padding:12px;display:grid;gap:6px;font:14px/1.45 var(--font-body,system-ui);color:#1E2D4A;overflow-wrap:anywhere}
+.ed-nav-summary a{color:#1E5C7A;text-decoration:underline}
+.ed-setup .ed-addr{display:block;padding:6px 10px}
+.ed-setup .ed-addr span{padding:0;color:#516779}
+.ed-setup .ed-addr input{padding:4px 0;width:100%}
+.ed-setup .ed-note{color:#516779}
+.ed-setup .ed-menu-opts{overscroll-behavior:contain}
+.ed-setup #edFindParent{border:1px solid #DDE3ED;width:100%;border-radius:8px;padding:9px;font:inherit}
+.ed-setup #edPageSlug{border:0;background:transparent;padding:3px 0}
+.ed-setup #edPageSlug:focus{outline:2px solid #2E7EA6}
 /* canvas */
 .ed-mid{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;background:#E7E2D8;}
 .ed-canvas{flex:1;overflow:auto;padding:24px 24px 30px;display:block;}
 .ed-paper{background:#FBF8F3;border-radius:10px;box-shadow:0 6px 30px rgba(30,45,74,.14);padding:18px;margin:0 auto;
   flex:0 0 auto;min-height:420px;width:860px;transition:width .18s ease;}
-.ed-paper .tlcb-page{--tlcb-pad:34px;}
+
 .ed-paper .tlcb-page--full{--tlcb-wrap:100%;}
-.ed-paper--phone .tlcb-page{--tlcb-pad:18px;}
+.ed-paper--phone{padding-inline:0;}
 /* Selection + per-block editor controls, layered over the shared block markup */
 .ed-paper .tlcb{cursor:pointer;}
 .ed-paper .tlcb.is-sel{border-color:#2E7EA6;}
@@ -1452,6 +1471,7 @@ async function writePageMeta() {
     S.metaError = false;
     if (snapshot !== JSON.stringify(S.pageMeta)) return;
     if (S.path !== out.page.slug) clearVerification();
+    S.menuPaths = out.menuPaths;
     S.pageMeta = out.page;
     S.siblings = out.pages || S.siblings;
     S.path = out.page.slug;
@@ -1493,6 +1513,15 @@ function pageTabClick(e) {
 
 function pageTabInput(e) {
   var t = e.target;
+  if (t.id === 'edFindParent') {
+    var query=t.value.trim().toLowerCase(), matches=0;
+    el.edInspBody.querySelectorAll('.ed-menu-opt').forEach(function(btn){
+      btn.hidden=!(btn.dataset.path || btn.textContent).toLowerCase().includes(query);
+      if(!btn.hidden) matches++;
+    });
+    document.getElementById('edNoParent').hidden=!!matches;
+    return;
+  }
   if (t.id === 'edPageTitle') return schedulePageSave({ title: t.value });
   if (t.id === 'edPageSlug') return schedulePageSave({ slug: t.value });
   if (t.id === 'edPageInMenu') return schedulePageSave({ in_menu: t.checked ? 1 : 0 }, true);
@@ -1729,7 +1758,7 @@ function parentChoices(pageId, all) {
     if (c.some(function (a) { return a.id === pageId; })) return false;
     return (c.length - 1) + 1 + below <= MAX_PAGE_LEVELS - 1;
   }).map(function (p) {
-    return { id: p.id, title: p.title, path: chain(p.id).map(function (a) { return a.title; }).join(' \u203a ') };
+    return { id: p.id, title: p.title, depth: chain(p.id).length-1, path: chain(p.id).map(function (a) { return a.title; }).join(' \u203a ') };
   });
 }
 
@@ -1744,33 +1773,31 @@ function pageTabHtml() {
   var over = desc.length > SEO_MAX;
   var layouts = (S.config && S.config.templates) || [];
 
-  var menuOpts = '<button type="button" class="ed-menu-opt" data-a="parent" data-v=""' +
-    ' aria-pressed="' + (!m.parent_id ? 'true' : 'false') + '">Top level of the menu</button>' +
-    parents.map(function (p) {
-      return '<button type="button" class="ed-menu-opt" data-a="parent" data-v="' + esc(p.id) + '"' +
-        ' aria-pressed="' + (m.parent_id === p.id ? 'true' : 'false') + '">Under ' + esc(p.path) + '</button>';
+  var chosen = parents.find(function(p){return p.id===m.parent_id;});
+  var current = chosen ? chosen.path : m.parent_id ? 'Current section' : 'Top level';
+  var menuOpts = '<button type="button" class="ed-menu-opt" data-a="parent" data-v="" aria-pressed="'+(!m.parent_id)+'">Top level</button>' +
+    parents.map(function(p){
+      return '<button type="button" class="ed-menu-opt" data-a="parent" data-v="'+esc(p.id)+'" data-path="'+esc(p.path)+'" aria-label="'+esc(p.path)+'" aria-pressed="'+(m.parent_id===p.id)+'" style="padding-left:'+(10+14*p.depth)+'px">'+
+        (p.depth?'↳ ':'')+esc(p.title)+'</button>';
     }).join('');
-
+  var locations = !S.menuPaths ? 'Menu information unavailable' :
+    S.menuPaths.length ? S.menuPaths.map(function(path){return '<div>'+esc(path.join(' › '))+'</div>';}).join('') :
+    'Direct link only';
+  var outline = '<details class="ed-structure"><summary>'+esc(current)+'</summary>'+
+    '<input type="search" id="edFindParent" placeholder="Find a section" aria-label="Find a section">'+
+    '<div class="ed-menu-opts">'+menuOpts+'</div><small hidden id="edNoParent">No matching sections.</small></details>';
   return '' +
-    '<div class="ed-sec ed-field">' +
-      '<span class="ed-lab">Page name</span>' +
-      '<input type="text" id="edPageTitle" value="' + esc(m.title || '') + '" maxlength="80">' +
-      '<span class="ed-note">This is the name people see in the menu.</span>' +
-    '</div>' +
-    '<div class="ed-sec ed-field ed-sec--rule">' +
-      '<span class="ed-lab">Web address</span>' +
-      '<div class="ed-addr"><span>timothystl.org</span>' +
-        '<input type="text" id="edPageSlug" value="' + esc(m.slug || '') + '"' + (isHome ? ' readonly' : '') + '></div>' +
-      '<span class="ed-note">' + (isHome
-        ? 'The homepage always lives at the root.'
-        : 'Set from the page name. Change it only if you must \u2014 old links stop working, though we will send them on for you.') + '</span>' +
-    '</div>' +
-    '<div class="ed-sec ed-sec--rule">' +
-      '<span class="ed-lab">Where it sits in the menu</span>' +
-      '<div class="ed-menu-opts">' + menuOpts + '</div>' +
-      '<label class="ed-check"><input type="checkbox" id="edPageInMenu"' + (m.in_menu ? ' checked' : '') + '>' +
-        'Show this page in the menu</label>' +
-    '</div>' +
+    '<section class="ed-setup ed-field">'+
+      '<label class="ed-lab" for="edPageTitle">Page name</label>'+
+      '<input type="text" id="edPageTitle" value="'+esc(m.title||'')+'" maxlength="80">'+
+      '<label class="ed-lab" for="edPageSlug">Public address</label>'+
+      '<div class="ed-addr"><span>timothystl.org</span><input type="text" id="edPageSlug" value="'+esc(m.slug||'')+'"'+(isHome?' readonly':'')+'></div>'+
+      '<span class="ed-note">'+(isHome?'The homepage address is fixed.':'Renaming updates the address. Old links redirect.')+'</span>'+
+      '<span class="ed-lab">Site outline</span>'+outline+
+      '<div class="ed-nav-summary"><span class="ed-lab">Menu links when published</span>'+locations+
+      '<a href="/menu" target="_blank" rel="noopener">Manage menu links</a></div>'+
+      '<details><summary>Fallback navigation</summary><label class="ed-check"><input type="checkbox" id="edPageInMenu"'+(m.in_menu?' checked':'')+'>Include if the main menu is unavailable</label></details>'+
+      '<span class="ed-note">Page settings save automatically. Changing the outline leaves menu links in place.</span></section>'+
     '<div class="ed-sec ed-field ed-sec--rule">' +
       '<span class="ed-lab">Page layout</span>' +
       '<select id="edPageTemplate">' + layouts.map(function (t) {
@@ -1839,7 +1866,18 @@ function renderInspector() {
   if (S.tab === 'page') {
     el.edInspHead.innerHTML = '';
     el.edInspBody.className = 'ed-insp-body';
+    var opened=el.edInspBody.querySelector('.ed-structure[open]');
+    var filter=opened && opened.querySelector('input').value;
     el.edInspBody.innerHTML = pageTabHtml();
+    if(opened && active && active.id==='edFindParent'){
+      var search=document.getElementById('edFindParent');
+      search.closest('details').open=true;search.value=filter;pageTabInput({target:search});
+    }
+    var restore=active && active.id && document.getElementById(active.id);
+    if(restore && el.edInspBody.contains(restore)){
+      restore.focus({preventScroll:true});
+      if(selStart!=null && restore.setSelectionRange)restore.setSelectionRange(selStart,selEnd);
+    }
     return;
   }
 
@@ -4307,6 +4345,7 @@ async function boot() {
     S.path = data.page.path || ('/' + S.slug);
     S.template = data.page.template || '';
     S.siblings = data.pages || [];
+    S.menuPaths = data.menuPaths;
     S.pageMeta = data.page.settings || null;
     S.role = data.role || 'office';
     S.editors = data.editors || [];

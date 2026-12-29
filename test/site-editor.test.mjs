@@ -150,8 +150,13 @@ group('the Page tab');
   await page.waitForTimeout(150);
   eq(await page.locator('#edPageTitle').inputValue(), 'About', 'the page name is filled in');
   eq(await page.locator('#edPageSlug').inputValue(), '/about', 'so is the address');
-  eq(await page.locator('.ed-menu-opt[aria-pressed="true"]').textContent(), 'Top level of the menu', 'menu placement is shown');
-  eq(await page.locator('#edPageInMenu').isChecked(), true, 'and whether it is in the menu');
+  eq(await page.locator('.ed-menu-opt[aria-pressed="true"]').textContent(), 'Top level', 'outline placement is shown');
+  eq(await page.locator('#edPageInMenu').isChecked(), true, 'fallback navigation setting is preserved');
+  await page.click('.ed-structure summary');
+  await page.fill('#edFindParent','grow');
+  eq(await page.locator('.ed-menu-opt:visible').count(),1,'search filters to allowed parents');
+  eq(await page.locator('.ed-menu-opt[data-v="beliefs"]').count(),0,'a descendant is never a parent choice');
+  await page.click('.ed-structure summary');
   eq(await page.locator('#edPageTemplate').inputValue(), 'standard', 'the layout is shown');
   ok((await page.textContent('#edPageTemplateHint')).length > 10, 'with a plain-language description of it');
   // clicking a block brings the Block tab back on its own

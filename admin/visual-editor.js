@@ -138,7 +138,7 @@ function lpBoot(){
  },true);
  document.getElementById('lpInsert').onclick=()=>{if(document.body.classList.contains('lp-inserting'))document.body.classList.remove('lp-inserting');else lpOpenInsert(S.selectedId?{id:S.selectedId,side:'after'}:null)};
  document.getElementById('lpOutline').onclick=()=>{document.body.classList.remove('lp-focus');if(isNarrow())document.body.classList.remove('lp-settings');document.body.classList.toggle('lp-outline');S.blocksOpen=true;el.edBlockRail.classList.remove('ed-rail--shut');fitPaper()};
- document.getElementById('lpSettings').onclick=()=>{if(isNarrow())document.body.classList.remove('lp-outline');document.body.classList.toggle('lp-settings');document.body.classList.remove('lp-focus');fitPaper()};
+ document.getElementById('lpSettings').onclick=()=>{if(!S.selectedId && !document.body.classList.contains('lp-settings')){S.tab='page';renderInspector()}if(isNarrow())document.body.classList.remove('lp-outline');document.body.classList.toggle('lp-settings');document.body.classList.remove('lp-focus');fitPaper()};
  document.getElementById('lpFocus').onclick=()=>{document.body.classList.toggle('lp-focus');fitPaper()};
  document.getElementById('lpPhase').onchange=e=>{lpPhase=e.target.value;lpRenderDecorations()};
 

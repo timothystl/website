@@ -2425,8 +2425,8 @@ export const BLOCK_CSS_RAW = `
 /* Backgrounds run edge to edge like the site's own sections, while the content
    inside stays centered at the site's content width. */
 .tlcb-page--full > .tlcb{max-width:none;border-radius:0;margin:0;
-  padding-top:calc(14px + var(--tlcb-space-above,0px));
-  padding-bottom:calc(14px + var(--tlcb-space-below,0px));
+  padding-top:calc(var(--tlcb-section-pad,14px) + var(--tlcb-space-above,0px));
+  padding-bottom:calc(var(--tlcb-section-pad,14px) + var(--tlcb-space-below,0px));
   padding-left:max(var(--tlcb-pad), calc((100% - var(--tlcb-wrap)) / 2));
   padding-right:max(var(--tlcb-pad), calc((100% - var(--tlcb-wrap)) / 2));}
 .tlcb-page--full > .tlcb--hero{padding:0;}
@@ -2475,13 +2475,14 @@ export const BLOCK_CSS_RAW = `
    ⚠ --tlcb-ui is a THIRD role, not a synonym for --tlcb-sans. In the redesign
    the reading face is a serif and the buttons, eyebrows and small-caps meta
    are not; collapsing the two puts a serif on every button on the site. */
-.tlcb-page{--tlcb-pad:24px;
+.tlcb-page{--tlcb-pad:24px;--tlcb-section-pad:14px;--tlcb-photo-radius:10px;
+  --tlcb-photo-ratio:4/3;--tlcb-heading-leading:1.15;
   --tlcb-serif:var(--font-heading,Lora,Georgia,serif);
   --tlcb-sans:var(--font-body,'Source Sans 3',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif);
   --tlcb-ui:var(--font-ui,'Source Sans 3',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif);
   font-family:var(--tlcb-sans);}
 .tlcb{position:relative;border-radius:10px;background:var(--tlcb-bg,#FFFFFF);color:var(--tlcb-ink,#3A3A4A);
-  padding:14px var(--tlcb-pad);border:2px solid transparent;
+  padding:var(--tlcb-section-pad,14px) var(--tlcb-pad);border:2px solid transparent;
   margin-top:var(--tlcb-space-above,0px);margin-bottom:var(--tlcb-space-below,0px);
   /* On every block, not just ones with a jump-to name — the nav is 64px plus
      its 3px rule on every page, and a fragment jump has to clear it whichever
@@ -2509,20 +2510,20 @@ export const BLOCK_CSS_RAW = `
 .tlcb *{box-sizing:border-box;}
 .tlcb-eyebrow{font:800 11.5px/1.4 var(--tlcb-ui);letter-spacing:.16em;text-transform:uppercase;
   color:var(--tlcb-eyebrow-ink,#F2C14E);margin-bottom:8px;}
-.tlcb-head{font-family:var(--tlcb-serif);font-weight:800;line-height:1.05;letter-spacing:-.02em;margin:0;
-  font-size:var(--tlcb-head,22px);color:var(--tlcb-head-ink,#0B3C5C);}
-.tlcb-prose{font-size:var(--tlcb-body,15px);font-weight:300;line-height:1.6;color:var(--tlcb-ink,#3A3A4A);text-wrap:pretty;}
-.tlcb-prose h2{font-family:var(--tlcb-serif);font-weight:700;line-height:1.2;margin:0 0 16px;
+.tlcb-prose h2,.tlcb-head{font-family:var(--tlcb-serif);font-weight:800;line-height:var(--tlcb-heading-leading,1.15);
+  letter-spacing:-.02em;margin:0;overflow-wrap:anywhere;
   font-size:var(--tlcb-head,30px);color:var(--tlcb-head-ink,#0B3C5C);}
+.tlcb-prose{font-size:var(--tlcb-body,15px);font-weight:300;line-height:1.6;color:var(--tlcb-ink,#3A3A4A);text-wrap:pretty;overflow-wrap:anywhere;}
+.tlcb-prose h2{margin-bottom:16px;}
 .tlcb-prose h3{font-family:var(--tlcb-serif);font-weight:700;line-height:1.25;margin:0 0 12px;
   font-size:calc(var(--tlcb-head,30px) * .72);color:var(--tlcb-head-ink,#0B3C5C);}
 .tlcb-prose h4{font:600 calc(var(--tlcb-body,15px) * 1.15)/1.35 var(--tlcb-ui);margin:0 0 8px;
   color:var(--tlcb-head-ink,#0B3C5C);}
-.tlcb-prose blockquote{margin:0 0 .8em;padding-left:16px;border-left:3px solid #F2C14E;color:#4A4860;}
+.tlcb-prose blockquote{margin:0 0 .8em;padding-left:16px;border-left:3px solid var(--tlcb-eyebrow-ink,#F2C14E);color:inherit;}
 .tlcb-prose > :first-child{margin-top:0;}
 .tlcb-prose > :last-child{margin-bottom:0;}
 .tlcb-prose p{margin:0 0 .8em;}
-.tlcb-prose a{color:#246582;}
+.tlcb-prose a{color:var(--tlcb-link-ink,#246582);text-decoration:underline;text-underline-offset:.16em;}
 .tlcb-prose ul,.tlcb-prose ol{margin:0 0 .8em;padding-left:1.3em;}
 .tlcb-prose img{max-width:100%;height:auto;border-radius:8px;}
 /* A lead paragraph — the opening line, set larger and a shade darker than the
@@ -2745,6 +2746,7 @@ a.tlcb-cg-card:hover .tlcb-cg-link{text-decoration:underline;}
    places to disagree, and the generic one had to exist regardless. */
 .tlcb-media{order:var(--tlcb-media-order,0);min-height:150px;border-radius:20px;overflow:hidden;background:#E4EAF2 center/cover no-repeat;
   display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;}
+.tlcb--textphoto .tlcb-media{aspect-ratio:var(--tlcb-photo-ratio,4/3);width:100%;min-width:0;border-radius:var(--tlcb-photo-radius,10px);}
 .tlcb-media img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit;transition:transform .5s cubic-bezier(.2,.8,.2,1);}
 .tlcb-media:hover img{transform:scale(1.04);}
 /* Matches .page-hero in public/styles.css — this is the page banner, so it has
@@ -2776,7 +2778,7 @@ a.tlcb-cg-card:hover .tlcb-cg-link{text-decoration:underline;}
 .tlcb-embed iframe{position:absolute;inset:0;width:100%;height:100%;border:0;}
 .tlcb-embed-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:30px;}
 .tlcb-gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
-.tlcb-gallery span,.tlcb-gallery img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;background:#DCE1E7;}
+.tlcb-gallery span,.tlcb-gallery img{display:block;width:100%;aspect-ratio:var(--tlcb-photo-ratio,4/3);object-fit:cover;border-radius:var(--tlcb-photo-radius,10px);background:#DCE1E7;}
 /* The tile is a button on the public page so a photograph can be opened from
    the keyboard. It has to give up every default a button carries or the grid
    grows borders and padding it never had. */
@@ -2892,7 +2894,7 @@ a.tlcb-cg-card:hover .tlcb-cg-link{text-decoration:underline;}
    color chosen emits none of these properties, so each var() falls through to
    the literal that has been here since the button existed. Nothing repaints
    until somebody picks a color on a particular block. */
-.tlcb-btn{display:inline-block;padding:15px 22px;border-radius:999px;font:800 14px/1 var(--tlcb-ui);text-decoration:none;
+.tlcb-btn{display:inline-flex;align-items:center;justify-content:center;text-align:center;min-height:46px;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:12px 22px;border-radius:999px;font:800 14px/1.35 var(--tlcb-ui);text-decoration:none;
   background:var(--tlcb-btn-bg,#0B3C5C);color:var(--tlcb-btn-ink,#FEF6DC);border:1px solid var(--tlcb-btn-bd,#0B3C5C);}
 /* The ghost variant keeps its own transparent fill — it is the quiet button
    beside a loud one, so taking the chosen color would make the pair identical
@@ -3649,6 +3651,8 @@ export const blockCssLink = (version) =>
 // Sharing the text is the point — a phone preview that lies is worse than none.
 function phoneRules(p) {
   return [
+    `${p}.tlcb-page{--tlcb-pad:18px;}`,
+    `${p}.tlcb-hero-title,${p}.tlcb-pb-title,${p}.tlcb-slide-title{overflow-wrap:anywhere;}`,
     `${p}.tlcb-grid,${p}.tlcb-cols{grid-template-columns:1fr!important;}`,
     // A 4-up of cards is still readable two across on a tablet; a 3-up is not,
     // because each card keeps its padding and the text column collapses.
@@ -3722,7 +3726,14 @@ function phoneRules(p) {
 // Editor-only: the same phone layout, scoped to the paper instead of the
 // viewport, plus the "hidden on phone" reminder treatment (dimmed, not removed).
 export function editorPhoneCss() {
-  return phoneRules('.ed-paper--phone ') + '\n.ed-paper--phone .tlcb-hide-phone{opacity:.4;}';
+  return phoneRules('.ed-paper--phone ') + `
+.ed-paper--phone .jump-inner{flex-wrap:nowrap;padding:10px 16px;}
+.ed-paper--phone .jump-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:1;}
+.ed-paper--phone .jump-label{display:none;}
+.ed-paper--phone .tlcb-mktapp-pair,.ed-paper--phone .tlcb-mktapp-csz{grid-template-columns:1fr;}
+.ed-paper--phone .tlcb-mktapp-steps{flex-direction:column;}
+.ed-paper--phone .tlcb-reg-form,.ed-paper--phone .tlcb-mktapp-form{padding:20px 18px;}
+` + '\n.ed-paper--phone .tlcb-hide-phone{opacity:.4;}';
 }
 
 // Everything the editor client needs to draw the rail, palette and inspector,

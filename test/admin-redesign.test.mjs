@@ -7110,7 +7110,7 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
   const before = readStamp();
   const r0 = await call(env, '/api/content-stamp');
   eq(r0.status, 200, 'the stamp route answers without a session — the site Worker has none');
-  eq((await r0.clone().json()).stamp, before ? 'church-instant-v2:' + before : '',
+  eq((await r0.clone().json()).stamp, before ? 'church-instant-v3:' + before : '',
     'a nonblank stamp includes the renderer generation; blank stays blank');
   has(r0.headers.get('cache-control') || '', 'max-age=60',
     'held briefly at the edge — a probe every minute per isolate, not per request');
@@ -7118,7 +7118,7 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
   await call(env, '/pages/api/page/home/publish', { cookie, method: 'POST' });
   const after = readStamp();
   ok(after && after !== before, `publishing writes a new stamp — ${JSON.stringify(after)}`);
-  eq((await (await call(env, '/api/content-stamp')).json()).stamp, 'church-instant-v2:' + after,
+  eq((await (await call(env, '/api/content-stamp')).json()).stamp, 'church-instant-v3:' + after,
     'and the route hands the site the content and renderer identity it will compare against');
   eq(readStamp(), after, 'reading the public stamp never changes the stored value');
 
@@ -7281,11 +7281,11 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
       const body = await res.json();
       ok(body.rendered.home && body.rendered.home !== 'OLD RENDERER', 'old-generation HTML is not reused, even with a blank stamp');
       ok(/data-tlc-revision="[a-f0-9]{64}"/.test(body.rendered.home), 'pre-verification caches rebuild with the published version marker');
-      const newKey = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v2'
+      const newKey = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v3'
         + (stamp ? '&stamp=' + encodeURIComponent(stamp) : '');
       ok(store.has(newKey), 'the rebuilt bundle uses a generation-specific cache key');
       has(res.headers.get('cache-control') || '', 'max-age=3600', 'the bundle lifetime is unchanged');
-      eq((await (await call(env, '/api/content-stamp')).json()).stamp, stamp ? 'church-instant-v2:' + stamp : '',
+      eq((await (await call(env, '/api/content-stamp')).json()).stamp, stamp ? 'church-instant-v3:' + stamp : '',
         'Site observes the same generation without turning a blank stamp into a change');
       eq((db.prepare("SELECT value FROM site_settings WHERE key='site_content_stamp'").get() || {}).value || '', stamp,
         'rebuilding and probing are read-only against the stored stamp');
@@ -7407,6 +7407,10 @@ group('Food Pantry visual editor: real drafts, preview, publish and conflict pro
  has(source,'Preview draft','Food Pantry gets visual editor');lacks(source,'LOCAL PILOT','production has no local reset controls');
  const legacy=await (await call(env,'/pages/home/edit',{cookie})).text();has(legacy,'lpBoot','Home also uses visual editor');
  const initial=await (await call(env,'/pages/api/page/foodpantry',{cookie})).json();const original=initial.page.blocks;
+ db.exec("INSERT INTO menu_items(menu,label,kind,target,sort_order) VALUES('header','Community','external','https://example.org',99990)");
+ db.exec("INSERT INTO menu_items(menu,label,kind,page_id,depth,sort_order) VALUES('header','Food assistance','page','foodpantry',1,99991)");
+ const projected=await (await call(env,'/pages/api/page/foodpantry',{cookie})).json();
+ ok(projected.menuPaths.some(path=>path.join('/')==='Header/Community/Food assistance'),'Page setup shows real nested menu labels');
  const blocks=structuredClone(original);blocks[0].pilot={layout:{group:'visual-test',column:0,mode:'overlay',offsetX:35}};
  blocks[1].pilot={layout:{group:'visual-test',column:1,mode:'overlay',offsetX:35}};
  const liveBefore=db.prepare('SELECT published_blocks FROM pages WHERE id=?').get('foodpantry').published_blocks;

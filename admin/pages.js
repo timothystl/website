@@ -1,3 +1,4 @@
+import {publicMenu,publicFooter} from './menu.js';
 import { addressBook, addressIssue, revision, verifyPublicPage, recordCheck } from './publication.js';
 import { renderPageOverview } from './workspace.js';
 import {VISUAL_EDITOR_JS,VISUAL_EDITOR_CSS} from './visual-editor.js';
@@ -387,6 +388,32 @@ export const EDITOR_HEADERS = {
     "connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://docs.google.com https://calendar.google.com; " +
     "frame-ancestors 'none'; base-uri 'none'",
 };
+
+// Page hierarchy and public navigation are independent. Resolve the same
+// visible tree as the site, projecting only the current draft as published.
+async function menuPlacement(db,row) {
+  const [items,columns,pages] = await Promise.all([
+    'SELECT * FROM menu_items ORDER BY menu,sort_order,id',
+    'SELECT * FROM footer_columns ORDER BY sort_order,id',
+    "SELECT id,title,menu_label,slug,status,external_url FROM pages WHERE status='published'"
+  ].map(sql=>db.prepare(sql).all().then(r=>r.results)));
+  const byId = new Map(pages.map(p=>[p.id,p]));
+  byId.set(row.id,{...row,status:'published'});
+  const paths=[];
+  const matches = item=>item.pageId===row.id || item.href===row.slug;
+  for(const item of publicMenu(items,byId,'header')){
+    if(matches(item))paths.push(['Header',item.label]);
+    for(const child of item.children)if(matches(child))paths.push(['Header',item.label,child.label]);
+  }
+  const footer=publicFooter(columns,items,byId);
+  for(const col of footer)if(col.source==='menu'){
+    for(const item of col.items)if(matches(item))paths.push(['Footer',col.heading,item.label].filter(Boolean));
+  }
+  if(!footer.length)for(const item of publicMenu(items,byId,'footer')){
+    if(matches(item))paths.push(['Footer',item.label]);
+  }
+  return paths;
+}
 
 // The fields the editor's Page tab edits. Kept apart from the block draft: page
 // settings are not part of what Publish promotes, so folding them into the draft
@@ -852,7 +879,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if(!owns(row))return denied();
     const blocks=sanitizeBlocks(parseBlocks(row.blocks));
     const markup=renderPage(blocks,{editing:false,slug:id,withCss:true,data:await editorShared.editorPageData(env,editorShared.ctx),...await editorShared.pageLayoutContext(env,'/pages/api',id)});
-    return new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Draft preview — '+escapeHtml(row.title)+'</title><style>body{margin:0;background:#fbf8f3}.draft-preview{max-width:1080px;margin:auto}nav{padding:16px;background:#e8efec;font:14px system-ui}</style></head><body><nav>Draft preview · Not published · <a href="/pages/'+encodeURIComponent(id)+'/edit">Back to editor</a></nav><main class="draft-preview">'+markup.replace(/(src|poster)="\/images\//g,'$1="https://timothystl.org/images/')+'</main></body></html>',{headers:EDITOR_HEADERS});
+    return new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Draft preview — '+escapeHtml(row.title)+'</title><link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Sans+3:wght@300;400;500;600;700;800&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&display=swap" rel="stylesheet"><style>body{margin:0;background:#fbf8f3}*{box-sizing:border-box}.draft-preview{max-width:1080px;margin:auto}nav{padding:16px;background:#e8efec;font:14px system-ui}</style></head><body><nav>Draft preview · Not published · <a href="/pages/'+encodeURIComponent(id)+'/edit">Back to editor</a></nav><main class="draft-preview">'+markup.replace(/(src|poster)="\/images\//g,'$1="https://timothystl.org/images/')+'</main></body></html>',{headers:EDITOR_HEADERS});
   }
 
   // ── The editor screen ──
@@ -907,8 +934,8 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       const body = await request.json().catch(() => ({}));
       const result = await verifyPublicPage(row, body.version);
       await recordCheck(env.DB,row,result.state);
-      const menu = await env.DB.prepare("SELECT menu FROM menu_items WHERE page_id = ? AND visible = 1 AND kind = 'page'").bind(pageId).all();
-      return jsonResponse({ ...result, menus: [...new Set(menu.results.map(r => r.menu))] });
+      const paths = await menuPlacement(env.DB,row);
+      return jsonResponse({ ...result, menus: [...new Set(paths.map(path => path[0].toLowerCase()))] });
     }
 
     // Everything the editor needs in one round trip, including the list of
@@ -938,6 +965,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
           id: p.id, title: p.menu_label || p.title, slug: p.slug, parent_id: p.parent_id,
           in_menu: !!p.in_menu, hasDraftEdits: p.hasDraftEdits,
         })),
+        menuPaths: fullAccess ? await menuPlacement(env.DB,row).catch(()=>null) : null,
         role: fullAccess ? 'office' : 'own',
         // Who a page can be handed to. Only the office assigns owners, so
         // only the office is sent the list.
@@ -1049,6 +1077,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
         ok: true,
         saved_at: after.updated_at,
         page: pageSettings(after),
+        menuPaths: await menuPlacement(env.DB,after).catch(()=>null),
         pages: orderPages(siblings).map((p) => ({
           id: p.id, title: p.menu_label || p.title, slug: p.slug, parent_id: p.parent_id,
           in_menu: !!p.in_menu, hasDraftEdits: p.hasDraftEdits,
