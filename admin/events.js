@@ -212,15 +212,15 @@ export async function insertRegistration(env, data) {
   const ins = await env.DB.prepare(
     `INSERT INTO site_event_registrations
        (event_id, qty, payment_status, amount_due_cents, amount_paid_cents, waitlisted,
-        contact_name, contact_email, contact_phone, table_number, fields_json, sensitive_json, staff_notes)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        contact_name, contact_email, contact_phone, table_number, fields_json, sensitive_json, staff_notes, submission_key)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).bind(
     data.event_id, data.qty || 1, data.payment_status || 'unpaid', data.amount_due_cents || 0,
     data.amount_paid_cents == null ? null : data.amount_paid_cents, data.waitlisted ? 1 : 0,
     data.contact_name || null, data.contact_email || null, data.contact_phone || null,
     data.table_number || null, JSON.stringify(data.fields || {}),
     data.sensitive && Object.keys(data.sensitive).length ? JSON.stringify(data.sensitive) : null,
-    data.staff_notes || null
+    data.staff_notes || null, data.submission_key || null
   ).run();
   return ins?.meta?.last_row_id ?? null;
 }

@@ -146,11 +146,11 @@ group('renaming');
     row({ id: 'other', slug: '/serving', title: 'Serving' }),
   ];
   const r = pageRename(all[1], 'Our Ministries', all);
-  eq(r.slug, '/our-ministries', 'renaming a page regenerates its address');
-  ok(r.redirects.some((x) => x.from === '/ministries' && x.to === '/our-ministries'), 'the old address redirects to the new one');
-  ok(r.redirects.some((x) => x.from === '/ministries/music' && x.to === '/our-ministries/music'),
-    'a child moves with its parent and its old address redirects too');
-
+  eq(r.slug, '/ministries', 'renaming keeps the original address');
+  eq(r.redirects.length, 0, 'no redirects on a title edit');
+  const moved = pageRename(all[1], 'Our Ministries', all, '/new');
+  eq(moved.redirects.length, 1, 'an explicit address edit leaves children alone');
+  eq(moved.redirects[0].from, '/ministries', 'previous address redirects');
   eq(pageRename(all[0], 'Welcome', all).slug, '/', 'the homepage keeps its address whatever it is called');
   eq(pageRename(all[0], 'Welcome', all).redirects.length, 0, 'and writes no redirect');
 
@@ -158,7 +158,7 @@ group('renaming');
   eq(same.slug, '/ministries', 'renaming to the same name is a no-op');
   eq(same.redirects.length, 0, 'and writes no redirect');
 
-  const clash = pageRename(all[1], 'Serving', all);
+  const clash = pageRename(all[1], 'Serving', all, '/serving');
   eq(clash.slug, '/serving-2', 'a rename onto a taken address gets a number rather than colliding');
 }
 
@@ -216,7 +216,7 @@ group('typing an address');
   eq(typed.redirects[0].from, '/plan-a-visit', 'with a 301 from where it used to be');
 
   const derived = pageRename(all[0], 'Visit Us', all);
-  eq(derived.slug, '/visit-us', 'with nothing typed, the address still follows the title');
+  eq(derived.slug, '/plan-a-visit', 'without an explicit change the original address stays');
 }
 
 

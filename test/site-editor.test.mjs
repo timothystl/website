@@ -178,24 +178,24 @@ group('the search summary counts characters');
   eq(await page.locator('#edSeoCount.is-over').count(), 1, 'going over the limit is flagged');
 }
 
-group('renaming a page moves its address and leaves a redirect');
+group('renaming a page keeps all addresses');
 {
   await open('about');
   await page.click('#edTabPage');
   await page.waitForTimeout(150);
   await page.fill('#edPageTitle', 'About Timothy');
-  await page.waitForFunction(() => document.getElementById('edPageSlug').value === '/about-timothy', null, { timeout: 8000 });
-  eq(await page.locator('#edPageSlug').inputValue(), '/about-timothy', 'the address follows the name');
+  await page.waitForFunction(() => document.getElementById('edTitle').textContent.includes('About Timothy'), null, { timeout: 8000 });
+  eq(await page.locator('#edPageSlug').inputValue(), '/about', 'the address stays put');
   ok((await page.textContent('#edTitle')).includes('About Timothy'), 'the topbar follows too');
-  eq(await page.getAttribute('#edView', 'href'), 'https://timothystl.org/about-timothy', 'and so does View live');
+  eq(await page.getAttribute('#edView', 'href'), 'https://timothystl.org/about', 'and so does View live');
   ok((await railTitles()).includes('About Timothy'), 'the pages rail follows');
-  // the child page moved with its parent
+  // the child page keeps its original address
   await page.click('.ed-page[data-page="beliefs"]');
   await page.waitForFunction(() => location.pathname === '/pages/beliefs/edit', null, { timeout: 8000 });
   await page.waitForSelector('.ed-paper .tlcb', { timeout: 8000 });
   await page.click('#edTabPage');
   await page.waitForTimeout(200);
-  eq(await page.locator('#edPageSlug').inputValue(), '/about-timothy/beliefs', 'a child page moved with its parent');
+  eq(await page.locator('#edPageSlug').inputValue(), '/about/beliefs', 'a child page keeps its original address');
 }
 
 group('the homepage keeps its address');

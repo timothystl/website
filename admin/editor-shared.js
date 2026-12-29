@@ -1,3 +1,4 @@
+import { signupIssue } from './connect-signups.js';
 import { addressIssue } from './publication.js';
 // ── THE BLOCK EDITOR'S SHARED SCAFFOLDING ───────────────────────────────
 // Everything Site Pages (admin/pages.js) and Ministries (admin/ministries.js)
@@ -589,7 +590,7 @@ export async function promoteScheduledPages(env) {
       // so it is the other place this has to be checked. Skipped rather than
       // promoted; publish_at is left alone so it is retried on the next
       // sweep rather than silently dropped.
-      if (!blocks.length || row.external_url || missingNativeForm(row.id, blocks) || await addressIssue(env.DB,row.id,row.slug)) continue;
+      if (!blocks.length || await signupIssue(env, blocks) || row.external_url || missingNativeForm(row.id, blocks) || await addressIssue(env.DB,row.id,row.slug)) continue;
       const json = JSON.stringify(blocks);
       const saved = await env.DB.prepare(
         "UPDATE pages SET published_blocks = ?, status = 'published', publish_at = NULL, live_check = 'queued', change_log = '[]', updated_at = ? WHERE id = ? AND publish_at = ? AND updated_at IS ?"

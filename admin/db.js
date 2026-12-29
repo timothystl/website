@@ -500,6 +500,7 @@ export const DB_INIT_SITE_EVENT_FIELDS_INDEX =
 export const DB_INIT_SITE_EVENT_REGISTRATIONS = `CREATE TABLE IF NOT EXISTS site_event_registrations (
   id                 INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id           TEXT NOT NULL,
+  submission_key     TEXT,
   qty                INTEGER NOT NULL DEFAULT 1,
   payment_status     TEXT NOT NULL DEFAULT 'unpaid',
   amount_due_cents   INTEGER NOT NULL DEFAULT 0,
@@ -789,9 +790,7 @@ export const DB_INIT_PAGES = `CREATE TABLE IF NOT EXISTS pages (
   updated_by TEXT
 )`;
 
-// Renaming a page regenerates its address; the old one is kept here and 301s to
-// the new one, so a volunteer renaming "VBS" cannot break an inbound link. Named
-// page_redirects because `redirects` already holds the admin's own short links.
+// Explicit address changes preserve inbound links through these redirects.
 export const DB_INIT_PAGE_REDIRECTS = `CREATE TABLE IF NOT EXISTS page_redirects (
   from_slug TEXT PRIMARY KEY,
   to_slug TEXT NOT NULL,

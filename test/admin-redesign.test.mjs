@@ -7110,7 +7110,7 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
   const before = readStamp();
   const r0 = await call(env, '/api/content-stamp');
   eq(r0.status, 200, 'the stamp route answers without a session — the site Worker has none');
-  eq((await r0.clone().json()).stamp, before ? 'church-instant-v3:' + before : '',
+  eq((await r0.clone().json()).stamp, before ? 'church-instant-v4:' + before : '',
     'a nonblank stamp includes the renderer generation; blank stays blank');
   has(r0.headers.get('cache-control') || '', 'max-age=60',
     'held briefly at the edge — a probe every minute per isolate, not per request');
@@ -7118,7 +7118,7 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
   await call(env, '/pages/api/page/home/publish', { cookie, method: 'POST' });
   const after = readStamp();
   ok(after && after !== before, `publishing writes a new stamp — ${JSON.stringify(after)}`);
-  eq((await (await call(env, '/api/content-stamp')).json()).stamp, 'church-instant-v3:' + after,
+  eq((await (await call(env, '/api/content-stamp')).json()).stamp, 'church-instant-v4:' + after,
     'and the route hands the site the content and renderer identity it will compare against');
   eq(readStamp(), after, 'reading the public stamp never changes the stored value');
 
@@ -7274,18 +7274,18 @@ group('/voters is fully editable, ordinary blocks now — backfilled once from t
       if (!stamp) db.prepare("DELETE FROM site_settings WHERE key='site_content_stamp'").run();
       const legacyKey = 'https://admin.timothystl.org/api/pages' + (stamp ? '?stamp=' + encodeURIComponent(stamp) : '');
       store.set(legacyKey, Response.json({ rendered: { home: 'OLD RENDERER' } }));
-      const previous = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v1'
+      const previous = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v3'
         + (stamp ? '&stamp=' + encodeURIComponent(stamp) : '');
       store.set(previous, Response.json({ rendered: { home: 'UNMARKED' } }));
       const res = await call(env, '/api/pages?fresh=1', { fresh: true });
       const body = await res.json();
       ok(body.rendered.home && body.rendered.home !== 'OLD RENDERER', 'old-generation HTML is not reused, even with a blank stamp');
       ok(/data-tlc-revision="[a-f0-9]{64}"/.test(body.rendered.home), 'pre-verification caches rebuild with the published version marker');
-      const newKey = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v3'
+      const newKey = 'https://admin.timothystl.org/api/pages?renderer=church-instant-v4'
         + (stamp ? '&stamp=' + encodeURIComponent(stamp) : '');
       ok(store.has(newKey), 'the rebuilt bundle uses a generation-specific cache key');
       has(res.headers.get('cache-control') || '', 'max-age=3600', 'the bundle lifetime is unchanged');
-      eq((await (await call(env, '/api/content-stamp')).json()).stamp, stamp ? 'church-instant-v3:' + stamp : '',
+      eq((await (await call(env, '/api/content-stamp')).json()).stamp, stamp ? 'church-instant-v4:' + stamp : '',
         'Site observes the same generation without turning a blank stamp into a change');
       eq((db.prepare("SELECT value FROM site_settings WHERE key='site_content_stamp'").get() || {}).value || '', stamp,
         'rebuilding and probing are read-only against the stored stamp');
@@ -7399,6 +7399,99 @@ group('retiring a newsletter field does not erase old issues');
 }
 
 
+group('Ministry subpages, stable URLs and Connect rosters');
+{
+  const {db,env} = await boot();
+  const {cookie} = signIn(db);
+  const parent = db.prepare("SELECT slug FROM pages WHERE id='foodpantry'").get();
+  const made = await call(env,'/pages/new',{cookie,method:'POST',form:{title:'Supper',starter:'signup',parent_id:'foodpantry'}});
+  eq(made.status,302,'created under an existing ministry');
+  const row = db.prepare("SELECT * FROM pages WHERE title='Supper'").get();
+  eq(row.slug,parent.slug+'/supper','uses parent address on creation');
+  eq(row.parent_id,'foodpantry','appears under the selected ministry');
+  const post = (action,body) => callJson(env,'/pages/api/page/'+row.id+'/'+action,{cookie,body});
+  await post('settings',{title:'Wednesday Supper'});
+  eq(db.prepare('SELECT slug FROM pages WHERE id=?').get(row.id).slug,row.slug,'renaming keeps address');
+  const sent=[];
+  let down=false;
+  env.CONNECT_WORKER={async fetch(req){
+    if(new URL(req.url).pathname==='/api/events') return Response.json({events:[
+      {name:'Supper',id:46,roles:[]},{id:47,hidden:1},{id:48,roles:[{id:3}]},{id:49,event_date:'2001-01-01'}]});
+    if(down) return new Response('',{status:503});
+    eq(new URL(req.url).pathname,'/serve/signup','uses Connect roster');
+    sent.push(await req.json());
+    return Response.json({ok:true,signup_id:5});
+  }};
+  eq((await (await call(env,'/api/connect-events',{cookie})).json()).length,1,'only open simple events offered');
+  const blocks=JSON.parse(row.blocks);
+  const form=blocks.find(b=>b.type==='connectsignup');
+  ok(!!form,'signup starter contains native Connect form');
+  eq((await post('publish',{blocks})).status,400,'no publishing without event');
+  form.eventId='46';
+  const signup=(attending='4')=>call(env,'/api/connect-signup',{method:'POST',form:{
+    name:'Example Family',email:'family@example.org',phone:'3145550123',event_id:'46',attending}});
+  eq((await signup()).status,409,'no signup on draft');
+  eq((await post('publish',{blocks})).status,200,'open event publishes');
+  eq((await signup('1.5')).status,400,'accept only whole headcounts');
+  down=true;
+  eq((await signup()).status,503,'no false success when Connect is down');
+  down=false;
+  eq((await signup()).status,200,'retry after failure');
+  eq((await (await signup()).json()).existing,true,'double tap returns existing signup');
+  eq(sent.length,1,'one signup for family');
+  eq(sent[0].attending,4,'numeric headcount');
+  eq(sent[0].notes,'Number attending: 4','four people on the roster entry');
+  eq(sent[0].event_id,46,'correct Connect event');
+}
+group('Recoverable restores, assigned editors and stale operations');
+{
+ const {db,env}=await boot();
+ const {cookie}=signIn(db);
+ const owner=signIn(db,['pages_edit_own'],'page-helper');
+ const post=(action,body,session=cookie)=>worker.fetch(new Request('https://admin.timothystl.org/pages/api/page/foodpantry/'+action,{method:'POST',headers:{cookie:session,origin:'https://admin.timothystl.org','Content-Type':'application/json'},body:JSON.stringify(body)}),env,ctx);
+ const read=()=>db.prepare("SELECT * FROM pages WHERE id='foodpantry'").get();
+ const before=read();
+ for(const action of ['schedule','restore','settings','unpublish','use-redesign','delete']){
+   eq((await post(action,{expected_updated_at:'stale'})).status,409,action+' rejects a stale edit');
+ }
+ eq((await post('publish',{},owner.cookie)).status,403,'cannot publish an unassigned page');
+ const blocks=JSON.parse(before.blocks);
+ const rid=db.prepare("INSERT INTO page_revisions(page_id,blocks,note) VALUES('foodpantry',?,'Published')").run(before.blocks).lastInsertRowid;
+ blocks[0].locked=true;
+ db.prepare("UPDATE pages SET blocks=?,owner_username='page-helper',publish_at='2099-01-01' WHERE id='foodpantry'").run(JSON.stringify(blocks));
+ eq((await post('publish',{blocks:blocks.slice(1),expected_updated_at:before.updated_at||''},owner.cookie)).status,403,'publishing preserves office blocks');
+ eq((await post('restore',{id:rid},owner.cookie)).status,403,'restoring preserves office blocks');
+ eq((await post('restore',{id:rid},cookie)).status,200,'office restores into draft');
+ eq(read().publish_at,null,'restore cancels the scheduled publication');
+ eq(read().published_blocks,before.published_blocks,'live content is untouched');
+ eq(db.prepare("SELECT blocks FROM page_revisions WHERE page_id='foodpantry' ORDER BY id DESC").get().blocks,JSON.stringify(blocks),'draft backed up before restore');
+}
+group('Contact and prayer delivery receipts and retries');
+{
+ const {env,db}=await boot();
+ const pending=[], prev=globalThis.fetch;
+ let mail=0,copies=0,failMail=true;
+ globalThis.fetch=async req=>{
+   if(String(req.url||req).includes('brevo.com')){mail++;return new Response('{}',{status:failMail?503:201})}
+   if(String(req.url||req).includes('serve.timothystl.org'))copies++;
+   return new Response('{}');
+ };
+ try{
+   const post=kind=>worker.fetch(new Request('https://admin.timothystl.org/api/'+kind,{method:'POST',headers:{origin:'https://timothystl.org'},body:new URLSearchParams({name:'Sample',message:'A private sample'})}),env,{waitUntil:p=>pending.push(p)});
+   eq((await post('contact')).status,503,'office failure allows retry');
+   eq(db.prepare("SELECT status FROM form_submissions WHERE kind='contact'").get().status,'failed','failed delivery is recorded');
+   failMail=false;
+   eq((await post('contact')).status,200,'resubmission works after failure');
+   eq((await post('contact')).status,200,'repeat submission reuses receipt');
+   eq((await post('prayer')).status,200,'prayer and contact are distinct');
+   await Promise.all(pending);
+   eq(mail,3,'one failed attempt plus one email per form');
+   eq(copies,2,'only one Connect copy per successful form');
+   eq(db.prepare("SELECT COUNT(*) n FROM form_submissions WHERE message IS NOT NULL").get().n,0,'no message text in delivery history');
+   const {cookie}=signIn(db);
+   has(await (await call(env,'/filtered',{cookie})).text(),'failed attempts','staff can see the failure');
+ }finally{globalThis.fetch=prev}
+}
 group('Food Pantry visual editor: real drafts, preview, publish and conflict protection');
 {
  const {db,env}=await boot();const {cookie}=signIn(db);

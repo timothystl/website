@@ -175,7 +175,7 @@ console.log('\npublic ministry page — every block type renders without error')
 {
   // Hero first on purpose — that is the signal that puts the page in whole-page
   // mode, which is the harder layout to get right, so test every type in it.
-  const all = ['hero', ...Object.keys(BLOCK_DEFS).filter((t) => t !== 'hero')].map((t) => newBlock(t));
+  const all = ['hero', ...Object.keys(BLOCK_DEFS).filter((t) => t !== 'hero')].map((t) => newBlock(t, t === 'connectsignup' ? { eventId: '46' } : {}));
   const html = renderPage(sanitizeBlocks(all), { slug: 'vbs', withCss: false });
   const { page, ctx, errors } = await visitEdged('vbs', html, { edged: false });
   eq(errors.length, 0, 'no page errors: ' + errors.join(' | '));

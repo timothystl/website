@@ -1720,9 +1720,7 @@ function pageTabReadOnly(m) {
 
 // Everything about the page rather than a block: what it is called, where it
 // lives, whether it is in the menu, which layout it uses, and its search
-// summary. Renaming regenerates the address and leaves a redirect behind, so
-// the one thing a volunteer could break — an inbound link — is handled for
-// them rather than left to be remembered.
+// summary. Only explicit address edits create redirects.
 var SEO_MAX = 160;
 
 // The pages this one may be filed under. Mirrors canFileUnder() in
@@ -1792,7 +1790,7 @@ function pageTabHtml() {
       '<input type="text" id="edPageTitle" value="'+esc(m.title||'')+'" maxlength="80">'+
       '<label class="ed-lab" for="edPageSlug">Public address</label>'+
       '<div class="ed-addr"><span>timothystl.org</span><input type="text" id="edPageSlug" value="'+esc(m.slug||'')+'"'+(isHome?' readonly':'')+'></div>'+
-      '<span class="ed-note">'+(isHome?'The homepage address is fixed.':'Renaming updates the address. Old links redirect.')+'</span>'+
+      '<span class="ed-note">'+(isHome?'The homepage address is fixed.':'Renaming keeps this address. Edit it here to change it. Old links redirect.')+'</span>'+
       '<span class="ed-lab">Site outline</span>'+outline+
       '<div class="ed-nav-summary"><span class="ed-lab">Menu links when published</span>'+locations+
       '<a href="/menu" target="_blank" rel="noopener">Manage menu links</a></div>'+
@@ -1893,6 +1891,16 @@ function renderInspector() {
     '<span>Block ' + (indexOfBlock(b.id) + 1) + ' of ' + S.blocks.length + '</span></div>';
   el.edInspBody.className = 'ed-insp-body';
   el.edInspBody.innerHTML = inspectorSections(b, d);
+  if (b.type === 'connectsignup') {
+    var picker = document.getElementById('edConnectEvent');
+    fetch('/api/connect-events').then(function(r){if(!r.ok) throw Error(); return r.json();}).then(function(events){
+      picker.replaceChildren(new Option(events.length ? 'Choose an event' : 'No open events without shifts', ''));
+      events.forEach(function(e){ picker.add(new Option(e.name + (e.date ? ' · ' + e.date : ''), e.id)); });
+      if (b.eventId && !events.some(function(e){return e.id === b.eventId;})) picker.add(new Option('Unavailable event #' + b.eventId,b.eventId));
+      picker.value = b.eventId || '';
+      picker.disabled = false;
+    }).catch(function(){picker.options[0].text='Could not load events. Reselect the block to retry.';});
+  }
 
   if (focusKey) {
     var back = el.edInspBody.querySelector('[data-k="' + focusKey.replace(/"/g, '') + '"]');
@@ -2137,6 +2145,11 @@ function inspectorSections(b, d) {
 
   // Which fund a Give button lands on. A select rather than chips because the
   // list is however many funds the Giving screen holds, not a fixed short set.
+  if (b.type === 'connectsignup') {
+    out += '<div class="ed-sec"><label class="ed-lab" for="edConnectEvent">Connect event</label>' +
+      '<select class="ed-field" id="edConnectEvent" data-in="connectEvent" disabled><option>Loading events…</option></select>' +
+      '<span class="ed-note">Choose an open event without volunteer shifts. Each signup goes to its Connect roster with the number attending in Notes.</span></div>';
+  }
   if (d.giveFund) {
     var funds = S.config.giveFunds || [];
     if (!funds.length) {
@@ -2906,6 +2919,10 @@ function inspectorInput(target) {
     else now = now.filter(function (n) { return n !== pid; });
     var next = now.length === all.length ? [] : all.filter(function (n) { return now.indexOf(n) > -1; });
     patch(b.id, { partnerIds: next }, 'Changed which partners are shown', 'rerender');
+    return;
+  }
+  if (spec === 'connectEvent') {
+    patch(b.id, { eventId: value }, 'Changed the Connect event', 'rerender');
     return;
   }
   if (spec === 'giveFund') {
@@ -3732,7 +3749,7 @@ function renderPublishPanel() {
   var scheduled = S.status === 'scheduled' && S.publishAt;
   var revs = (S.revisions || []).map(function (r) {
     return '<li class="ed-rev"><span><b>' + esc(fmtWhen(r.published_at)) + '</b><br>' +
-      esc(r.published_by || 'staff') + ' · ' + r.count + ' block' + (r.count === 1 ? '' : 's') + '</span>' +
+      (r.note ? esc(r.note)+' · ' : '') + esc(r.published_by || 'staff') + ' · ' + r.count + ' block' + (r.count === 1 ? '' : 's') + '</span>' +
       '<button type="button" class="ed-close" data-restore="' + r.id + '">Restore</button></li>';
   }).join('');
   el.edPublishPanel.innerHTML = '<div class="ed-panel" role="dialog" aria-label="Publishing options">' +
@@ -3786,11 +3803,16 @@ async function schedulePublish(whenIso) {
 
 async function restoreRevision(id) {
   try {
+    if(S.publishAt && !confirm('Replacing this draft cancels its scheduled publication. Continue?'))return;
+    if(S.savingPage)await savePageMeta();
+    await flushDraft();
+    if(S.dirty || S.metaError || S.savingPage)throw Error('Save changes first.');
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/restore',
       { method: 'POST', body: JSON.stringify({ id: id }) });
     pushHistory();
     S.blocks = out.blocks;
     S.selectedId = null;
+    S.publishAt = null;
     S.status = 'draft';
     note('Restored an earlier version');
     closePublishPanel();
@@ -3807,10 +3829,15 @@ async function restoreRevision(id) {
 // undoable from the version history, and it never touches the live page.
 async function useRedesign() {
   try {
+    if(S.publishAt && !confirm('Replacing this draft cancels its scheduled publication. Continue?'))return;
+    if(S.savingPage)await savePageMeta();
+    await flushDraft();
+    if(S.dirty || S.metaError || S.savingPage)throw Error('Save changes first.');
     var out = await api(API + '/page/' + encodeURIComponent(S.slug) + '/use-redesign', { method: 'POST' });
     pushHistory();
     S.blocks = out.blocks;
     S.selectedId = null;
+    S.publishAt = null;
     S.status = 'draft';
     note('Used the redesigned layout');
     setCanvas(out.html);

@@ -1,3 +1,4 @@
+import { signupEvents, signupResponse } from './admin/connect-signups.js';
 import {checkPublishedPages} from './admin/publication.js';
 import { revision } from './admin/publication.js';
 import { CALENDAR_LINK_SCHEMA, CALENDAR_NEWS_LINK_INDEX, calendarLink, refreshCalendarLinks } from './admin/calendar-google.js';
@@ -176,7 +177,7 @@ import { diffSummary, auditGroup, canRollback as auditCanRollback, rollbackNote,
 import { isSent as isNewsletterSent, issueStatus, sendSummary, parseSubscriberCsv,
          parseExtras, MAX_EXTRA_NOTES, normalizePastorNoteHeading,
          NEWSLETTER_PUBLIC_WHERE_SQL, supersededIds, handleNewsletterRoutes } from './admin/newsletter.js';
-import { screenSubmission, formConfig, forwardToChms, retryChmsForwards, officeEmailHtml, officeSubject,
+import { screenSubmission, formConfig, forwardToChms, retryChmsForwards, RECEIPTS_SCHEMA, claimDelivery, finishDelivery, deliverOffice,
          handleFilteredRoutes, heldCount, OFFICE_EMAIL } from './admin/forms.js';
 import { SUSPECT_SUBJECT_PREFIX } from './admin/spam.js';
 import { stripImageMetadata } from './admin/exif.js';
@@ -237,7 +238,7 @@ const PAGES_CACHE_URL = 'https://admin.timothystl.org/api/pages';
 // Change only when published HTML needs to be rebuilt without a content edit.
 // A release number would rebuild every page on unrelated deployments. This
 // generation also changes the public stamp so already-warm Site isolates notice.
-const PAGES_RENDERER_GENERATION = 'church-instant-v3';
+const PAGES_RENDERER_GENERATION = 'church-instant-v4';
 
 // Per-binding: a database that has at least one user account. The first-run
 // /setup redirect needs a COUNT until then; after that the count can only
@@ -556,7 +557,7 @@ async function portalOrigin(env) {
 }
 // `/api/tap-hit` is called server-to-server by site-worker.js when it resolves
 // one of the /tapN short addresses, so it has no Origin to check against.
-const PUBLIC_CROSS_ORIGIN_POSTS = new Set(['/api/contact', '/api/prayer', '/api/subscribe', '/api/tap-hit', '/api/push/notify', '/api/market/apply', '/api/events/register']);
+const PUBLIC_CROSS_ORIGIN_POSTS = new Set(['/api/connect-signup', '/api/contact', '/api/prayer', '/api/subscribe', '/api/tap-hit', '/api/push/notify', '/api/market/apply', '/api/events/register']);
 
 // Real ChMS fund names — read-only, cross-Worker call — shown as suggestions in the
 // Giving tab's Funds card so staff can pick a real fund name instead of retyping one from
@@ -930,6 +931,7 @@ export default {
     ctx.waitUntil((async () => {
       await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX).run();
       await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX_INDEX).run();
+      await env.DB.prepare('DELETE FROM form_receipts WHERE touched < ?').bind(Date.now()-86400000).run().catch(()=>{});
       const result = await retryChmsForwards(env);
       if (result.newlyTerminal) {
         await pushToAllSubscribers(env, {
@@ -1548,7 +1550,7 @@ export default {
     // homepage makes. The whole table is a handful of rows, so it is read
     // once into a Map; see MARKERS_SEEN above for why the memo is keyed on
     // env.DB and only ever set when no work ran.
-    const SCHEMA_VERSION = '2026-12-28-live-check';
+    const SCHEMA_VERSION = '2026-12-28-delivery';
     const markersOk = MARKERS_SEEN.get(env.DB) === SCHEMA_VERSION;
     const markers = new Map();
     if (!markersOk) {
@@ -2161,6 +2163,7 @@ export default {
     } catch (e) { console.error('Site page seed failed:', e && e.message); }
 
     // Public form intake + spam screening (see admin/forms.js)
+    await env.DB.prepare(RECEIPTS_SCHEMA).run();
     try { await env.DB.prepare(DB_INIT_FORM_SUBMISSIONS).run(); } catch (_) {}
     try { await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX).run(); } catch (_) {}
     try { await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX_INDEX).run(); } catch (_) {}
@@ -2442,6 +2445,8 @@ export default {
     try { await env.DB.prepare(DB_INIT_SITE_EVENT_FIELDS).run(); } catch (_) {}
     try { await env.DB.prepare(DB_INIT_SITE_EVENT_FIELDS_INDEX).run(); } catch (_) {}
     try { await env.DB.prepare(DB_INIT_SITE_EVENT_REGISTRATIONS).run(); } catch (_) {}
+    try { await env.DB.prepare('ALTER TABLE site_event_registrations ADD COLUMN submission_key TEXT').run(); } catch (_) {}
+    await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS event_submission_key ON site_event_registrations(event_id,submission_key)').run();
     try { await env.DB.prepare(DB_INIT_SITE_EVENT_REGISTRATIONS_INDEX).run(); } catch (_) {}
 
     // Square reconciles a payment to the exact application that created its
@@ -3795,6 +3800,11 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
     }
 
     // ── PUBLIC: what the website's forms need before they can be submitted ──
+    if (path === '/api/connect-signup' && method === 'POST') return signupResponse(request,env);
+    if (path === '/api/connect-events' && method === 'GET') {
+      try { return Response.json(await signupEvents(env), {headers:{'Cache-Control':'no-store'}}); }
+      catch { return Response.json({error:'Connect unavailable'}, {status:503}); }
+    }
     // A signed token proving the browser actually loaded the form, plus the
     // Turnstile site key if one has been configured. Never cached — the token
     // carries its issue time, and a cached one would read as stale to everyone.
@@ -3830,7 +3840,7 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         // messages were caught is how it learns to get past the filter. The
         // few real messages this catches are one click from being released.
         const screen = await screenSubmission(env, request, {
-          kind: 'contact', name, email, message,
+          kind: 'contact', name, email, message, trackEmail:true,
           honeypot: form.get('website'),
           token: form.get('form_token'),
           turnstileToken: form.get('cf-turnstile-response'),
@@ -3847,31 +3857,24 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
           return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
         }
 
-        const result = await sendTransactionalEmail(env, {
-          subject: officeSubject('contact', name, screen.suspect),
-          htmlContent: officeEmailHtml('contact', { name, email, message }),
-          toEmails: [OFFICE_EMAIL],
-          replyTo: email ? { email, name } : undefined
-        });
-        if (result.error) return new Response(JSON.stringify({ error: result.error }), { status: 500, headers: corsHeaders });
-        // A delivered message already reaches the office inbox — this push is
-        // just a faster way to notice it than checking email, same reasoning
-        // as every other trigger here (see admin/webpush.js callers).
+        const delivery=await deliverOffice(env,screen,'contact',{name,email,message});
+        if (!delivery.accepted) return Response.json({error:delivery.duplicate?'Your message is still sending. Please wait a moment.':'We could not confirm delivery. Please try again or call the church office.'},{status:delivery.duplicate?409:503,headers:corsHeaders});
+        if (delivery.duplicate) return Response.json({success:true},{headers:corsHeaders});
+        forwardToChms(env,ctx,'contact',{name,email,message},delivery.key);
         ctx.waitUntil(pushToAllSubscribers(env, {
-          title: 'New message from the website', body: 'Open Website Admin to read it.',
+          title: 'New message from the website', body: 'Check the church office inbox.',
           tag: 'contact-message', url: '/dashboard',
         }));
         // Confirmation email to the sender. Skipped for anything that scored as
         // suspect: the address is attacker-supplied, so auto-replying to it
         // turns this form into a way to mail someone else's inbox.
         if (!screen.suspect && email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          await sendTransactionalEmail(env, {
+          ctx.waitUntil(sendTransactionalEmail(env, {
             subject: 'We received your message — Timothy Lutheran Church',
             htmlContent: `<p>Hi ${escapeHtml(name)},</p><p>Thank you for reaching out to Timothy Lutheran Church. We received your message and will be in touch soon.</p><p>If you need immediate assistance, please call us at (314) 781-8673 or email <a href="mailto:dinger@timothystl.org">dinger@timothystl.org</a>.</p><p>Grace and peace,<br>The team at Timothy Lutheran Church</p>`,
             toEmails: [email]
-          });
+          }).catch(()=>console.error('Sender confirmation unavailable')));
         }
-        forwardToChms(env, ctx, 'contact', { name, email, message });
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       } catch(e) {
         console.error('Contact form failed:', e?.message);
@@ -3894,7 +3897,7 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         // deliberately conservative here: holding a real prayer request for a
         // few hours costs far more than letting a pitch through.
         const screen = await screenSubmission(env, request, {
-          kind: 'prayer', name, email, message,
+          kind: 'prayer', name, email, message, trackEmail:true,
           honeypot: form.get('website'),
           token: form.get('form_token'),
           turnstileToken: form.get('cf-turnstile-response'),
@@ -3907,27 +3910,23 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
           return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
         }
 
-        const result = await sendTransactionalEmail(env, {
-          subject: officeSubject('prayer', name, screen.suspect),
-          htmlContent: officeEmailHtml('prayer', { name, email, message }),
-          toEmails: [OFFICE_EMAIL],
-          replyTo: email ? { email, name } : undefined
-        });
-        if (result.error) return new Response(JSON.stringify({ error: result.error }), { status: 500, headers: corsHeaders });
+        const delivery=await deliverOffice(env,screen,'prayer',{name,email,message});
+        if (!delivery.accepted) return Response.json({error:delivery.duplicate?'Your message is still sending. Please wait a moment.':'We could not confirm delivery. Please try again or call the church office.'},{status:delivery.duplicate?409:503,headers:corsHeaders});
+        if (delivery.duplicate) return Response.json({success:true},{headers:corsHeaders});
+        forwardToChms(env,ctx,'prayer',{name,email,message},delivery.key);
         ctx.waitUntil(pushToAllSubscribers(env, {
-          title: 'New prayer request', body: 'Open Website Admin to read it.',
+          title: 'New prayer request', body: 'Check the church office inbox.',
           tag: 'prayer-message', url: '/dashboard',
         }));
         // Confirmation email to the sender — suppressed for suspect messages,
         // see the note on the contact route above.
         if (!screen.suspect && email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          await sendTransactionalEmail(env, {
+          ctx.waitUntil(sendTransactionalEmail(env, {
             subject: "We're praying for you — Timothy Lutheran Church",
             htmlContent: `<p>Hi ${name ? escapeHtml(name) : 'friend'},</p><p>Thank you for sharing your prayer request with us. Our pastoral staff has received it and will be praying for you.</p><p>If you'd like to speak with someone, please reach out to our office at <a href="mailto:dinger@timothystl.org">dinger@timothystl.org</a> or call (314) 781-8673.</p><p>Grace and peace,<br>The pastoral staff at Timothy Lutheran Church</p>`,
             toEmails: [email]
-          });
+          }).catch(()=>console.error('Sender confirmation unavailable')));
         }
-        forwardToChms(env, ctx, 'prayer', { name, email, message });
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       } catch(e) {
         console.error('Prayer form failed:', e?.message);
@@ -3960,7 +3959,7 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         // scripted signup run is how a mailing list fills up with dead
         // addresses. A held signup waits at /filtered and can be released.
         const screen = await screenSubmission(env, request, {
-          kind: 'subscribe', name, email, message: '',
+          kind: 'subscribe', name, email, message: '', trackEmail:true,
           honeypot: form.get('website'),
           token: form.get('form_token'),
           turnstileToken: form.get('cf-turnstile-response'),
@@ -3970,7 +3969,11 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         // is idempotent locally and can only request another confirmation.
         await env.DB.prepare('INSERT OR IGNORE INTO newsletter_subscribers (email, name) VALUES (?, ?)').bind(email, name || null).run();
         const listId = Number(env.BREVO_LIST_ID);
-        const optin = await requestNewsletterOptin(env, { email, name, listId });
+        const receipt=await claimDelivery(env.DB,'subscribe',[email]);
+        if(receipt.duplicate && screen.id)await env.DB.prepare("DELETE FROM form_submissions WHERE id=? AND status='sending'").bind(screen.id).run();
+        if(receipt.accepted)return done();
+        const optin=receipt.duplicate ? {ok:false} : await requestNewsletterOptin(env,{email,name,listId}).catch(()=>({ok:false}));
+        if(!receipt.duplicate)await finishDelivery(env.DB,receipt,optin.ok,screen.id);
         if (!optin.ok) {
           console.error('Newsletter confirmation request failed');
           const message = 'Your signup is saved, but we could not send the confirmation email. Please submit the signup form again to retry. You will only join the list after confirming by email.';
@@ -4250,8 +4253,20 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         const { ok: valid, errors, value } = sanitizeRegistration(formObj, fields, cfg);
         if (!valid) return new Response(JSON.stringify({ error: errors[0], errors }), { status: 400, headers: corsH });
 
+        const key=String(fd.get('submission_key')||'');
+        const submissionKey=/^[0-9a-f-]{36}$/i.test(key)?key:null;
+        const replay=async()=>{
+          if(!submissionKey)return null;
+          const prior=await env.DB.prepare('SELECT id,qty,amount_due_cents,waitlisted,payment_status FROM site_event_registrations WHERE event_id=? AND submission_key=?').bind(eventId,submissionKey).first();
+          if(!prior)return null;
+          if(prior.payment_status==='dropped')return Response.json({error:'This signup was cancelled. Refresh to register again.'},{status:409,headers:corsH});
+          const payUrl=prior.payment_status==='unpaid' && prior.amount_due_cents ? marketPayUrl(cfg,prior.amount_due_cents,prior.qty):'';
+          return Response.json({success:true,id:prior.id,waitlisted:!!prior.waitlisted,payUrl:payUrl||undefined},{headers:corsH});
+        };
+        const previous=await replay();
+        if(previous)return previous;
         const screen = await screenSubmission(env, request, {
-          kind: `event-${eventId}`,
+          kind: `event-${eventId}`, trackEmail:true,
           name: value.contact_name,
           email: value.contact_email,
           message: registrationScreenableText(value, fields),
@@ -4266,6 +4281,11 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         // learns which of its submissions were caught learns how to get
         // past the filter, and taking a spot or money for one nobody has
         // reviewed would be the worse mistake either way.
+        const mailStatus=async status=>{
+          if(!screen.id)return;
+          if(!status)await env.DB.prepare("DELETE FROM form_submissions WHERE id=? AND status='sending'").bind(screen.id).run();
+          else await env.DB.prepare("UPDATE form_submissions SET status=? WHERE id=? AND status='sending'").bind(status,screen.id).run();
+        };
         let waitlisted = false;
         if (!screen.held && ev.registration_cap) {
           const cur = await env.DB.prepare(
@@ -4273,6 +4293,9 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
           ).bind(eventId).first().catch(() => ({ n: 0 }));
           const decision = capacityDecision(ev, (cur && cur.n) || 0, value.qty || 1);
           if (decision.refused) {
+            await mailStatus(null);
+            const prior=await replay();
+            if(prior)return prior;
             return new Response(JSON.stringify({
               error: `This is full.${ev.coordinator_email ? ` Please email ${ev.coordinator_email} to ask about a waitlist.` : ''}`
             }), { status: 409, headers: corsH });
@@ -4286,7 +4309,7 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         let id = null;
         try {
           id = await insertRegistration(env, {
-            event_id: eventId,
+            event_id: eventId, submission_key:submissionKey,
             qty: value.qty || 1,
             payment_status: 'unpaid',
             amount_due_cents: price ? price.totalCents : 0,
@@ -4298,6 +4321,9 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
             sensitive,
           });
         } catch (e) {
+          await mailStatus(null);
+          const prior=await replay();
+          if(prior)return prior;
           console.error('Event registration insert failed:', e?.message);
           return new Response(JSON.stringify({
             error: `We could not save that. Please try again${ev.coordinator_email ? `, or email ${ev.coordinator_email}` : ''}.`
@@ -4324,12 +4350,13 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
         if (ev.coordinator_email) {
           ctx.waitUntil((async () => {
             const rows = fields.map((f) => `<p style="margin:0 0 6px"><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(String(allValues[f.key] == null ? '' : allValues[f.key]))}</p>`).join('');
-            await sendTransactionalEmail(env, {
+            const sent=await sendTransactionalEmail(env, {
               subject: `${screen.suspect ? SUSPECT_SUBJECT_PREFIX : ''}${ev.name || 'Event'} sign-up — ${value.contact_name || value.contact_email || 'new'}`,
               htmlContent: `${screen.suspect ? '<p style="margin:0 0 12px;padding:10px 12px;background:#FAF0DC;border-left:3px solid #C9973A;"><strong>This one was flagged for review by the screening filter.</strong> It is almost certainly real — this note is just so you read it twice.</p>' : ''}${rows}${waitlisted ? '<p style="margin:12px 0 0;"><strong>Waitlisted</strong> — capacity was already reached.</p>' : ''}`,
               toEmails: [ev.coordinator_email],
               replyTo: value.contact_email ? { email: value.contact_email, name: value.contact_name || '' } : undefined,
-            });
+            }).catch(()=>({error:true}));
+            await mailStatus(sent.success?'delivered':'failed');
             // Suppressed for a suspect submission, same rule as the contact
             // and prayer forms (AW-5) — the address is attacker-supplied.
             if (!screen.suspect && value.contact_email) {
@@ -4340,7 +4367,7 @@ h1{font-family:'Lora',Georgia,serif;font-size:32px;color:#1E2D4A;margin-bottom:6
               });
             }
           })());
-        }
+        } else ctx.waitUntil(mailStatus('unconfigured'));
 
         ctx.waitUntil(pushToAllSubscribers(env, {
           title: `${ev.name || 'Event'} sign-up`,

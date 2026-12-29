@@ -208,7 +208,7 @@ export const SECTIONS = {
     label: 'Redirects', glyph: '⇥', title: 'Redirects', purpose: 'Short links you can say out loud — timothystl.org/zoom — and the 301s written automatically when a page address changes.',
     action: '+ New redirect', search: 'Search redirects', filters: ['All', 'Hand-made', 'Automatic', 'Off'],
     columns: [['Short link', '1.6fr'], ['Goes to', '2.4fr'], ['Kind', '1fr'], ['Status', '1fr']],
-    note: 'Automatic rows are created when a page is renamed. Leave them — they are what keeps old bulletins and Google results working.'
+    note: 'Changing a page address creates a redirect. That redirect keeps old bulletins and Google results working.'
   },
   // Postdates the design handoff — it comes from
   // design_handoff_market_vendor_signup/, which specifies the public vendor

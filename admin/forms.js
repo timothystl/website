@@ -87,6 +87,55 @@ export async function verifyTurnstile(env, token, ip) {
   }
 }
 
+// Short retry window for double taps and lost responses. Keep only a digest,
+// a random claim and delivery state. Never retain the text in these receipts.
+export const RECEIPTS_SCHEMA = `CREATE TABLE IF NOT EXISTS form_receipts (
+  fingerprint TEXT PRIMARY KEY, claim TEXT NOT NULL, kind TEXT NOT NULL,
+  state TEXT NOT NULL, touched INTEGER NOT NULL
+)`;
+export async function claimDelivery(db,kind,values,now=Date.now()){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([kind,...values])));
+  const fingerprint=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+  const claim=crypto.randomUUID();
+  const result=await db.prepare(`INSERT INTO form_receipts(fingerprint,claim,kind,state,touched)
+    VALUES (?,?,?,'sending',?) ON CONFLICT(fingerprint) DO UPDATE SET
+    claim=excluded.claim,state='sending',touched=excluded.touched
+    WHERE state='failed' OR touched<=?`).bind(fingerprint,claim,kind,now,now-120000).run();
+  if(result.meta.changes)return {claim,fingerprint};
+  const prior=await db.prepare('SELECT state FROM form_receipts WHERE fingerprint=?').bind(fingerprint).first();
+  return {duplicate:true,accepted:prior?.state==='accepted'};
+}
+
+export async function finishDelivery(db,receipt,accepted,id){
+  const state=accepted?'accepted':'failed';
+  await db.prepare('UPDATE form_receipts SET state=?,touched=? WHERE fingerprint=? AND claim=?')
+    .bind(state,Date.now(),receipt.fingerprint,receipt.claim).run();
+  if(id)await db.prepare("UPDATE form_submissions SET status=? WHERE id=? AND status='sending'")
+    .bind(accepted?'delivered':'failed',id).run();
+}
+
+// Keep a failed confirmation to the sender from triggering another office
+// email when a visitor retries after a network error.
+export async function deliverOffice(env,screen,kind,{name,email,message}){
+  const db=env.DB;
+  const receipt=await claimDelivery(db,kind,[name,email.toLowerCase(),message]);
+  if(receipt.duplicate){
+    if(screen.id)await db.prepare("DELETE FROM form_submissions WHERE id=? AND status='sending'").bind(screen.id).run();
+    return receipt;
+  }
+  let accepted=false;
+  try{
+    const result=await sendTransactionalEmail(env,{
+      subject:officeSubject(kind,name,screen.suspect),
+      htmlContent:officeEmailHtml(kind,{name,email,message}),
+      toEmails:[OFFICE_EMAIL],replyTo:email?{email,name}:undefined
+    });
+    accepted=!!result.success;
+  }catch{ /* A retry is allowed immediately on a provider failure. */ }
+  await finishDelivery(db,receipt,accepted,screen.id);
+  return {accepted,key:receipt.claim};
+}
+
 /**
  * Screen one public submission and record it.
  *
@@ -162,7 +211,7 @@ export async function screenSubmission(env, request, sub) {
       held ? (sub.message || null) : null,
       ip || null, (request.headers.get('User-Agent') || '').slice(0, 300) || null,
       result.score, JSON.stringify(result.reasons),
-      held ? 'held' : 'delivered'
+      held ? 'held' : sub.trackEmail ? 'sending' : 'delivered'
     ).run();
     id = ins?.meta?.last_row_id ?? null;
   } catch (_) { /* logging must never block a real message */ }
@@ -177,7 +226,7 @@ export async function screenSubmission(env, request, sub) {
 // which go after thirty days (see below).
 export async function pruneSubmissions(env) {
   try {
-    await env.DB.prepare("DELETE FROM form_submissions WHERE status='delivered' AND created_at < datetime('now','-30 days')").run();
+    await env.DB.prepare("DELETE FROM form_submissions WHERE status IN ('delivered','failed','sending','unconfigured') AND created_at < datetime('now','-30 days')").run();
     await env.DB.prepare("DELETE FROM form_submissions WHERE status='released' AND created_at < datetime('now','-90 days')").run();
     // A held signup is almost always a stranger's address a script entered.
     // Thirty days is long enough to notice a real one and release it; keeping
@@ -230,6 +279,10 @@ export async function retryChmsForwards(env) {
      ORDER BY created_at LIMIT 25`
   ).bind(CHMS_MAX_ATTEMPTS).all();
   for (const row of rows.results || []) {
+    // Concurrent submissions and the timer share the same queue.
+    const lease=await env.DB.prepare(`UPDATE chms_forward_outbox SET next_attempt_at=datetime('now','+2 minutes')
+      WHERE id=? AND attempts=? AND next_attempt_at<=datetime('now')`).bind(row.id,row.attempts).run();
+    if(!lease.meta.changes)continue;
     try {
       await deliverChmsRow(env, row);
       await env.DB.prepare('DELETE FROM chms_forward_outbox WHERE id=?').bind(row.id).run();
@@ -296,7 +349,7 @@ export async function handleFilteredRoutes(request, env, path, method, currentUs
        ORDER BY CASE status WHEN 'held' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`
     ).all();
     const deliveredRow = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM form_submissions WHERE status='delivered' AND created_at >= datetime('now','-30 days')"
+      "SELECT COUNT(*) AS n FROM form_submissions WHERE status='delivered' AND kind IN ('prayer','contact') AND created_at >= datetime('now','-30 days')"
     ).first();
     const chmsRow = await env.DB.prepare(
       `SELECT COUNT(*) AS pending,
@@ -305,6 +358,10 @@ export async function handleFilteredRoutes(request, env, path, method, currentUs
        FROM chms_forward_outbox`
     ).bind(CHMS_MAX_ATTEMPTS).first().catch(() => ({ pending: 0, failed: 0, last_attempt: null }));
 
+    const incidents=await env.DB.prepare(`SELECT kind,status,COUNT(*) AS n,MAX(created_at) AS recent
+      FROM form_submissions WHERE created_at>=datetime('now','-30 days') AND
+      (status IN ('failed','unconfigured') OR (status='sending' AND created_at<datetime('now','-5 minutes')))
+      GROUP BY kind,status ORDER BY recent DESC`).all();
     const held = rows.results.filter(r => r.status === 'held');
     const released = rows.results.filter(r => r.status === 'released');
 
@@ -389,6 +446,9 @@ ${sidebarShell('filtered', currentUser, '', badges)}
 <div class="tlc-wrap">
   ${notice ? `<div class="tlc-section" style="padding-bottom:0;">${notice}</div>` : ''}
   <div class="tlc-section">
+    <h2>Form email issues in the last 30 days</h2>
+    ${incidents.results.length ? '<div class="alert alert-error">'+incidents.results.map(r=>
+      '<div>'+escapeHtml(r.kind)+' · '+Number(r.n)+' '+(r.status==='failed'?'failed attempts':r.status==='sending'?'unconfirmed attempts':'without a coordinator email')+' · Last '+escapeHtml(r.recent)+' UTC</div>').join('')+'</div><p>These counts include earlier attempts that may have succeeded on retry. Check Events for saved signups. Contact and prayer senders are asked to retry on failure.</p>' : '<p>No recorded email issues.</p>'}
     <h2>Connect delivery</h2>
     <p>${Number(chmsRow.pending || 0)} pending; ${Number(chmsRow.failed || 0)} reached the retry limit.${chmsRow.last_attempt ? ` Last attempt ${escapeHtml(chmsRow.last_attempt)}.` : ''}</p>
     <form method="POST" action="/filtered/retry-chms"><button type="submit" class="btn btn-sm btn-primary">Retry pending copies now</button></form>
@@ -402,7 +462,7 @@ ${sidebarShell('filtered', currentUser, '', badges)}
     columns: columnsOf('filtered'),
     rows: listRows,
     noun: 'message',
-    empty: 'Nothing has been held. Everything the forms received went straight to the office.',
+    empty: 'No messages are currently held for review.',
     note: sectionCfg('filtered').note,
   })}
   ${drawer}
@@ -422,14 +482,14 @@ ${sidebarShell('filtered', currentUser, '', badges)}
         <button type="submit" class="btn btn-primary btn-sm">Save</button>
       </form>
     </div>
-    <p class="tlc-note"><span class="tlc-note-mark">◆</span><span>Held messages stay here until you release or delete them. Released ones are cleared after 90 days, and the record of delivered messages after 30 — the email in your inbox is the copy that keeps. ${deliveredRow?.n || 0} delivered in the last 30 days.</span></p>
+    <p class="tlc-note"><span class="tlc-note-mark">◆</span><span>Held messages stay here until you release or delete them. Released ones are cleared after 90 days, and the record of delivered messages after 30 — the email in your inbox is the copy that keeps. ${deliveredRow?.n || 0} contact and prayer messages accepted by the email service in the last 30 days. Inbox receipt is unconfirmed.</span></p>
   </div>
 </div>`, 'Filtered Mail');
   }
 
   if (path === '/filtered/retry-chms' && method === 'POST') {
     await env.DB.prepare(
-      "UPDATE chms_forward_outbox SET attempts=0, next_attempt_at=datetime('now'), updated_at=datetime('now')"
+      "UPDATE chms_forward_outbox SET attempts=0, next_attempt_at=datetime('now'), updated_at=datetime('now') WHERE attempts>=8 OR next_attempt_at<=datetime('now')"
     ).run();
     await retryChmsForwards(env);
     return new Response('', { status: 302, headers: { Location: '/filtered?msg=chms-retried' } });
