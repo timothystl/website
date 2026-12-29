@@ -7439,6 +7439,7 @@ group('Ministry subpages, stable URLs and Connect rosters');
   eq((await signup()).status,200,'retry after failure');
   eq((await (await signup()).json()).existing,true,'double tap returns existing signup');
   eq(sent.length,1,'one signup for family');
+  eq(sent[0].attending,4,'numeric headcount');
   eq(sent[0].notes,'Number attending: 4','four people on the roster entry');
   eq(sent[0].event_id,46,'correct Connect event');
 }

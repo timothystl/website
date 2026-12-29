@@ -61,7 +61,7 @@ export async function signupResponse(request, env) {
     if (ip) headers['X-Forwarded-For'] = ip;
     const result = await connect(env, '/serve/signup', { method:'POST', headers,
       body:JSON.stringify({event_id:Number(event), name,email,phone, ministry:'events',
-        notes:'Number attending: ' + count, roles:[], role_ids:[]}),
+        attending:Number(count), notes:'Number attending: ' + count, roles:[], role_ids:[]}),
     });
     if (!result.ok || !result.signup_id) throw new Error('Unconfirmed signup');
     await finishDelivery(env.DB,receipt,true);

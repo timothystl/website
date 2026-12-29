@@ -1720,9 +1720,7 @@ function pageTabReadOnly(m) {
 
 // Everything about the page rather than a block: what it is called, where it
 // lives, whether it is in the menu, which layout it uses, and its search
-// summary. Renaming regenerates the address and leaves a redirect behind, so
-// the one thing a volunteer could break — an inbound link — is handled for
-// them rather than left to be remembered.
+// summary. Only explicit address edits create redirects.
 var SEO_MAX = 160;
 
 // The pages this one may be filed under. Mirrors canFileUnder() in

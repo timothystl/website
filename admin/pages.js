@@ -310,9 +310,7 @@ export function shortLinkRoutes(pages) {
   return out;
 }
 
-// Renaming a page regenerates its address. This is the one place a well-meaning
-// volunteer can break an inbound link, so the caller always writes a redirect
-// from the old address — see pageRename below.
+// Derive an initial address only when creating a page.
 export function slugify(title, parentSlug = '') {
   const base = String(title || '').toLowerCase()
     .replace(/&/g, ' and ')

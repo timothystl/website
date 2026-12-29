@@ -799,7 +799,7 @@ ${sidebarShell('menu', currentUser, `<a href="/menu">← Menu</a>`, badges)}
       <option value="">— Not a page —</option>
       ${pageRows.filter((p) => p.status === 'published').map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.menu_label || p.title)} (${escapeHtml(p.slug)})</option>`).join('')}
     </select>
-    <div style="font-size:12px;color:var(--gray);margin-top:4px;">The address is always read from the page, so renaming it moves this item too. Leave blank if you are linking somewhere else.</div>
+    <div style="font-size:12px;color:var(--gray);margin-top:4px;">This link follows the page if you change its address. Leave blank if you are linking somewhere else.</div>
   </div>
   <div class="form-group">
     <label>…or a web address</label>
