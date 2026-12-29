@@ -5133,7 +5133,7 @@ function renderInner(b, opts) {
       const href = safeUrl(it.url);
       return href && !opts.editing
         ? `<a class="${cls}" href="${esc(href)}">${esc(it.title)}</a>`
-        : `<span class="${cls}">${esc(it.title)}</span>`;
+        : `<span class="${cls}"${opts.editing ? ` role="button" tabindex="0" data-list="items" data-item="${b.items.indexOf(it)}"` : ''}>${esc(it.title)}</span>`;
     }).join('') + `</div>`;
   };
 
@@ -5365,7 +5365,7 @@ function renderInner(b, opts) {
       if (mailAddr) return `<a class="${cls} tlcb-mailx" data-mail-c="${obfEmailCodes(mailAddr)}">${esc(l.title || '')}</a>`;
       return href && !opts.editing
         ? `<a class="${cls}" href="${esc(href)}">${esc(l.title || '')}</a>`
-        : `<span class="${cls}">${esc(l.title || '')}</span>`;
+        : `<span class="${cls}"${opts.editing ? ` role="button" tabindex="0" data-list="links" data-item="${i}"` : ''}>${esc(l.title || '')}</span>`;
     }).join('');
     return maybeMailScript(`<div class="tlcb-slide${cardClass(b)}"${bg ? ` style="--tlcb-slide-img:url('${cssUrl(bg)}')"` : ''}>${pick}
       <div class="tlcb-band-text">

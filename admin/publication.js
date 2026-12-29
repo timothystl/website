@@ -61,3 +61,32 @@ export async function verifyPublicPage(row, expected, request = fetch) {
     return {state:'verified',url:url.href};
   } catch { return {state:'unavailable'}; }
 }
+
+// A publish atomically queues its own check. Never let a slow request
+// overwrite a newer publish, unpublish, address change or successful check.
+export async function recordCheck(db,row,state,now=Date.now()) {
+  if (!['verified','pending','unavailable','redirect'].includes(state)) return;
+  const old = row.live_check || '';
+  const [,started] = old.split(':');
+  const since = Number(started) || now;
+  const failed = state==='redirect' || now-since >= 75000 || old.startsWith('failed:');
+  const next = state==='verified' ? null :
+    [failed?'failed':'checking',since,now+(failed?3600000:0)].join(':');
+  await db.prepare(`UPDATE pages SET live_check = ? WHERE id = ? AND status = 'published'
+    AND live_check IS ? AND slug = ? AND template IS ? AND aside_top IS ? AND published_blocks = ?`)
+    .bind(next,row.id,row.live_check ?? null,row.slug,row.template ?? null,row.aside_top ?? null,row.published_blocks).run();
+}
+
+export async function checkPublishedPages(db, request=fetch, now=Date.now()) {
+  // Bound external requests per run and put first checks ahead of retries.
+  const {results} = await db.prepare(`SELECT id,slug,template,aside_top,status,published_blocks,live_check
+    FROM pages WHERE status='published' AND live_check IS NOT NULL AND published_blocks IS NOT NULL
+    AND (live_check='queued' OR CAST(substr(live_check,-13) AS INTEGER)<=?)
+    ORDER BY live_check='queued' DESC,substr(live_check,-13),id LIMIT 8`).bind(now).all();
+  for(let i=0;i<results.length;i+=4) {
+    await Promise.all(results.slice(i,i+4).map(async row=>{
+      const result=await verifyPublicPage(row,null,request);
+      await recordCheck(db,row,result.state,now);
+    }));
+  }
+}

@@ -7418,6 +7418,9 @@ group('Food Pantry visual editor: real drafts, preview, publish and conflict pro
  const outsider=signIn(db,['pages_edit_own'],'other-ministry');eq((await call(env,'/pages/foodpantry/preview',{cookie:outsider.cookie})).status,403,'preview enforces ownership');
  res=await postJson('/pages/api/page/foodpantry/draft',{blocks:[...blocks,blocks[0]],expected_updated_at:saved.saved_at});eq(res.status,400,'duplicate blocks rejected without dropping content');
  res=await postJson('/pages/api/page/foodpantry/publish',{blocks:reopened.page.blocks,expected_updated_at:saved.saved_at});eq(res.status,200,'real publish succeeds');const published=await res.json();
+ eq(db.prepare("SELECT live_check FROM pages WHERE id='foodpantry'").get().live_check,'queued','publishing queues a background check');
+ db.prepare("UPDATE pages SET live_check='failed:1:1' WHERE id='foodpantry'").run();
+ has(await (await call(env,'/pages',{cookie})).text(),'Live check failed','staff see failed checks in Pages');
  const publicData=await (await call(env,'/api/pages?id=foodpantry',{fresh:true})).json();has(publicData.rendered.foodpantry,'lp-overlay','public API shares visual renderer');
  res=await postJson('/pages/api/page/foodpantry/publish',{blocks:original,expected_updated_at:saved.saved_at});eq(res.status,409,'stale publish rejected');
  const revisions=db.prepare('SELECT blocks FROM page_revisions WHERE page_id=? ORDER BY id DESC').all('foodpantry');ok(revisions.length>0&&JSON.parse(revisions[0].blocks)[0].pilot,'published revision preserves layout');
