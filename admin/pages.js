@@ -1,4 +1,4 @@
-import { addressBook, addressIssue, revision, verifyPublicPage } from './publication.js';
+import { addressBook, addressIssue, revision, verifyPublicPage, recordCheck } from './publication.js';
 import { renderPageOverview } from './workspace.js';
 import {VISUAL_EDITOR_JS,VISUAL_EDITOR_CSS} from './visual-editor.js';
 import {VISUAL_CSS,VISUAL_RUNTIME} from './visual-assets.js';
@@ -504,7 +504,7 @@ export async function handlePagesRoutes(request, env, path, method, currentUser,
     // working answer is worse than no answer.
     let readError = '';
     const rows = await env.DB.prepare(
-      'SELECT id, title, menu_label, slug, parent_id, sort, template, status, in_menu, owner_username, short_link, external_url, blocks, published_blocks, publish_at, updated_at, updated_by FROM pages ORDER BY sort ASC, title ASC'
+      'SELECT id, title, menu_label, slug, parent_id, sort, template, status, in_menu, owner_username, short_link, external_url, blocks, published_blocks, publish_at, live_check, updated_at, updated_by FROM pages ORDER BY sort ASC, title ASC'
     ).all().catch((e) => { readError = (e && e.message) || String(e); return { results: [] }; });
     if (readError) console.error('Pages list read failed:', readError);
     const everyPage = rows.results || [];
@@ -555,7 +555,11 @@ export async function handlePagesRoutes(request, env, path, method, currentUser,
 
       // A clash replaces the status pill rather than sitting beside it.
       // Two pills on one row makes a volunteer choose which to believe.
-      const statusCell = clash ? statusPill('bad', 'Link clash') : statusPill(s.tone, s.label);
+      const overdue = p.publish_at && Date.parse(p.publish_at)<=Date.now();
+      const statusCell = clash ? statusPill('bad', 'Link clash')
+        : overdue ? statusPill('bad','Schedule blocked')
+        : p.live_check?.startsWith('failed:') ? statusPill('bad','Live check failed')
+        : p.live_check ? statusPill('auto','Checking live') : statusPill(s.tone, s.label);
 
       const sub = out
         // An outbound page has no blocks and no edit history worth showing —
@@ -890,7 +894,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if (!pageId) return jsonResponse({ error: 'Not found' }, 404);
 
     const COLS = 'id, title, menu_label, slug, parent_id, sort, template, status, in_menu, locked, seo_description, ' +
-      'owner_username, aside_top, blocks, published_blocks, publish_at, change_log, updated_at, updated_by, external_url';
+      'owner_username, aside_top, blocks, published_blocks, publish_at, live_check, change_log, updated_at, updated_by, external_url';
     const row = await env.DB.prepare(`SELECT ${COLS} FROM pages WHERE id = ?`).bind(pageId).first();
     if (!row) return jsonResponse({ error: 'Not found' }, 404);
     if (!owns(row)) return jsonResponse({ error: 'This page is not yours to edit.' }, 403);
@@ -902,6 +906,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
     if (action === '/verify' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const result = await verifyPublicPage(row, body.version);
+      await recordCheck(env.DB,row,result.state);
       const menu = await env.DB.prepare("SELECT menu FROM menu_items WHERE page_id = ? AND visible = 1 AND kind = 'page'").bind(pageId).all();
       return jsonResponse({ ...result, menus: [...new Set(menu.results.map(r => r.menu))] });
     }
@@ -1136,7 +1141,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       const json = JSON.stringify(blocks);
       const nowIso = new Date().toISOString();
       const saved = await env.DB.prepare(
-        "UPDATE pages SET blocks = ?, published_blocks = ?, status = 'published', publish_at = NULL, change_log = '[]', updated_at = ?, updated_by = ? WHERE id = ?"+(guarded?" AND COALESCE(updated_at,'') = ?":'')
+        "UPDATE pages SET blocks = ?, published_blocks = ?, status = 'published', publish_at = NULL, live_check = 'queued', change_log = '[]', updated_at = ?, updated_by = ? WHERE id = ?"+(guarded?" AND COALESCE(updated_at,'') = ?":'')
       ).bind(json, json, nowIso, currentUser?.username || '', pageId,...(guarded?[body.expected_updated_at]:[])).run();
       if(guarded&&!saved.meta?.changes)return jsonResponse({error:'This page changed while publishing. Reload before trying again.'},409);
       await env.DB.prepare('INSERT INTO page_revisions (page_id, blocks, note, created_at, created_by) VALUES (?, ?, ?, ?, ?)')
@@ -1163,7 +1168,7 @@ ${sidebarShell('pages', currentUser, `<a href="/pages">← All pages</a>`, badge
       if (row.published_blocks == null) return jsonResponse({ error: 'This page is not published.' }, 400);
       const nowIso = new Date().toISOString();
       await env.DB.prepare(
-        "UPDATE pages SET published_blocks = NULL, status = 'draft', publish_at = NULL, updated_at = ?, updated_by = ? WHERE id = ?"
+        "UPDATE pages SET published_blocks = NULL, status = 'draft', live_check = NULL, publish_at = NULL, updated_at = ?, updated_by = ? WHERE id = ?"
       ).bind(nowIso, currentUser?.username || '', pageId).run();
       await logAudit(env.DB, currentUser, 'unpublish', 'page', pageId, row.title,
         { blocks: sanitizeBlocks(parseBlocks(row.published_blocks)).length }, null);

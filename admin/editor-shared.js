@@ -592,7 +592,7 @@ export async function promoteScheduledPages(env) {
       if (!blocks.length || row.external_url || missingNativeForm(row.id, blocks) || await addressIssue(env.DB,row.id,row.slug)) continue;
       const json = JSON.stringify(blocks);
       const saved = await env.DB.prepare(
-        "UPDATE pages SET published_blocks = ?, status = 'published', publish_at = NULL, change_log = '[]', updated_at = ? WHERE id = ? AND publish_at = ? AND updated_at IS ?"
+        "UPDATE pages SET published_blocks = ?, status = 'published', publish_at = NULL, live_check = 'queued', change_log = '[]', updated_at = ? WHERE id = ? AND publish_at = ? AND updated_at IS ?"
       ).bind(json, nowIso, row.id, row.publish_at, row.updated_at).run();
       if (!saved.meta?.changes) continue;
       promoted += 1;

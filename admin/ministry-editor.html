@@ -844,18 +844,21 @@ function paletteGroups() {
 function renderPalette() {
   var tabs = '';
   var groups = paletteGroups();
+  var visual = typeof lpPopular === 'function';
+  var query = visual && S.blockQuery;
+  if (visual) groups.unshift({name:'Frequent',types:lpPopular()});
   // Null means "whatever comes first" — resolved here rather than at start-up
   // so it is still right if the config is reordered.
   if (!S.group && groups.length) S.group = groups[0].name;
   groups.forEach(function (g) {
-    tabs += '<button type="button" class="ed-pal-tab" data-group="' + esc(g.name) + '" aria-pressed="' + (g.name === S.group) + '">' + esc(g.name) + '</button>';
+    tabs += '<button type="button" class="ed-pal-tab" data-group="' + esc(g.name) + '" aria-pressed="' + (!query && g.name === S.group) + '">' + esc(g.name) + '</button>';
   });
   el.edPalTabs.innerHTML = tabs;
   el.edPalToggle.textContent = S.paletteOpen ? 'Hide' : 'Show blocks';
   el.edPalToggle.setAttribute('aria-expanded', String(S.paletteOpen));
   el.edPalChips.style.display = S.paletteOpen ? '' : 'none';
   var chips = '';
-  if (S.group === 'Saved') {
+  if (!query && S.group === 'Saved') {
     if (!S.sections.length) {
       chips = '<span class="ed-note" style="color:#93A2B8;padding:4px 2px">Nothing saved yet. Select a block and choose ' +
         '&ldquo;Save as reusable section&rdquo; to keep it for other pages.</span>';
@@ -870,11 +873,19 @@ function renderPalette() {
     }
   } else {
     var group = null;
-    S.config.groups.forEach(function (g) { if (g.name === S.group) group = g; });
+    groups.forEach(function (g) { if (g.name === S.group) group = g; });
+    if (query) {
+      var aliases={gallery:'photos pictures images',textphoto:'picture image',hero:'photo header',photobanner:'image picture',buttons:'link signup',cta:'button link',events:'date calendar',countdown:'date timer'};
+      group={types:S.config.groups.flatMap(function(g){return g.types.filter(function(t){
+        var words=[g.name,t,def(t).label,aliases[t]].join(' ').toLowerCase();
+        return query.split(/\s+/).every(function(word){return words.includes(word)});
+      })})};
+      if (!group.types.length) chips='<span class="ed-note">No matching blocks. Try text, photo or button.</span>';
+    }
     (group ? group.types : []).forEach(function (t) {
       var d = def(t);
       chips += '<button type="button" class="ed-chip" draggable="true" data-type="' + esc(t) + '">' +
-        esc(d.glyph) + '&nbsp;&nbsp;' + esc(d.label) + '</button>';
+        (visual ? lpPreviewIcon(t) : esc(d.glyph) + '&nbsp;&nbsp;') + esc(d.label) + '</button>';
     });
   }
   el.edPalChips.innerHTML = chips;

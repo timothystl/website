@@ -1,3 +1,4 @@
+import {checkPublishedPages} from './admin/publication.js';
 import { revision } from './admin/publication.js';
 import { CALENDAR_LINK_SCHEMA, CALENDAR_NEWS_LINK_INDEX, calendarLink, refreshCalendarLinks } from './admin/calendar-google.js';
 // Timothy Lutheran Church — Newsletter Admin Worker
@@ -915,7 +916,16 @@ function valuePhotoUploadScript() {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(promoteScheduledPages(env).then(count => count && bumpContentStamp(env, ctx)));
+    ctx.waitUntil((async () => {
+      // A timer can be the first invocation after a release.
+      const columns = await env.DB.prepare('PRAGMA table_info(pages)').all();
+      if (!columns.results.some(c=>c.name==='live_check')) {
+        await env.DB.prepare('ALTER TABLE pages ADD COLUMN live_check TEXT').run()
+          .catch(err=>{if(!/duplicate column/i.test(err.message)) throw err;});
+      }
+      if (await promoteScheduledPages(env)) await bumpContentStamp(env, ctx);
+      await checkPublishedPages(env.DB);
+    })());
     ctx.waitUntil((async()=>{await env.DB.prepare(CALENDAR_LINK_SCHEMA).run();await env.DB.prepare(CALENDAR_NEWS_LINK_INDEX).run();await refreshCalendarLinks(env);})());
     ctx.waitUntil((async () => {
       await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX).run();
@@ -1538,7 +1548,7 @@ export default {
     // homepage makes. The whole table is a handful of rows, so it is read
     // once into a Map; see MARKERS_SEEN above for why the memo is keyed on
     // env.DB and only ever set when no work ran.
-    const SCHEMA_VERSION = '2026-12-01-redirect-forward-subpaths'; // redirects.forward_subpaths.
+    const SCHEMA_VERSION = '2026-12-28-live-check';
     const markersOk = MARKERS_SEEN.get(env.DB) === SCHEMA_VERSION;
     const markers = new Map();
     if (!markersOk) {
@@ -2234,6 +2244,7 @@ export default {
     // Short links (phase 3). Nullable on purpose: the link is derived from the
     // last segment of the address so it cannot drift when a page is renamed.
     // This column is only ever set by hand, and only to resolve a clash.
+    try { await env.DB.prepare('ALTER TABLE pages ADD COLUMN live_check TEXT').run(); } catch (_) {}
     try { await env.DB.prepare('ALTER TABLE pages ADD COLUMN short_link TEXT').run(); } catch (_) {}
     // ⚠ Every `ALTER TABLE pages` lives HERE, one per line, each with its own
     // catch — never inside the bigger `try` that seeds the page rows. In that
@@ -6421,7 +6432,7 @@ ${PAYROLL_HTML}`, 'Payroll');
         sharedEditorApi, editorPageData, pageLayoutContext, linkTargets,
         promoteScheduledPages: async env => {
           const count = await promoteScheduledPages(env);
-          if (count) await bumpContentStamp(env, ctx);
+          if (count) ctx.waitUntil(bumpContentStamp(env, ctx).then(()=>checkPublishedPages(env.DB)));
           return count;
         }, missingNativeForm, NATIVE_FORM_REQUIRED_TYPE,
         MINISTRY_EDITOR_HTML, ctx,

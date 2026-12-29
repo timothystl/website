@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {addressBook,addressIssue,revision,verifyPublicPage} from './publication.js';
+import {checkPublishedPages,recordCheck,addressBook,addressIssue,revision,verifyPublicPage} from './publication.js';
 import {promoteScheduledPages} from './editor-shared.js';
 import {newBlock} from './blocks.js';
 const db = new DatabaseSync(':memory:');
 db.exec(`
-  CREATE TABLE pages (id TEXT, slug TEXT, short_link TEXT, title TEXT, external_url TEXT, blocks TEXT, published_blocks TEXT, publish_at TEXT, updated_at TEXT, status TEXT, change_log TEXT);
+  CREATE TABLE pages (id TEXT, slug TEXT, short_link TEXT, title TEXT, external_url TEXT, blocks TEXT, published_blocks TEXT, publish_at TEXT, updated_at TEXT, status TEXT, change_log TEXT, live_check TEXT, template TEXT, aside_top INTEGER);
   CREATE TABLE page_revisions (page_id TEXT,blocks TEXT,note TEXT,created_at TEXT,created_by TEXT);
   CREATE TABLE taps (id INTEGER,active INTEGER);
   CREATE TABLE redirects (path TEXT,active INTEGER,forward_subpaths INTEGER);
@@ -44,3 +44,16 @@ assert.equal((await verifyPublicPage(row,'previous',reply(html))).state,'changed
 assert.equal((await verifyPublicPage({...row,status:'draft'},v,reply(html))).state,'draft');
 assert.equal((await verifyPublicPage(row,v,async()=>{throw Error('offline')})).state,'unavailable');
 console.log('Publication checks passed');
+const check=()=>db.prepare("SELECT live_check FROM pages WHERE id='page-abcdef'").get().live_check;
+const now=Date.now();
+assert.equal(check(),'queued');
+await checkPublishedPages(DB,reply('stale'),now);
+assert.match(check(),/^checking:/);
+await checkPublishedPages(DB,reply('stale'),now+900000);
+assert.match(check(),/^failed:/);
+await checkPublishedPages(DB,reply(html),now+1000000);
+assert.match(check(),/^failed:/);
+await checkPublishedPages(DB,reply(html),now+5000000);
+assert.equal(check(),null);
+await recordCheck(DB,row,'redirect');
+assert.equal(check(),null);

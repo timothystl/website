@@ -783,6 +783,7 @@ export const DB_INIT_PAGES = `CREATE TABLE IF NOT EXISTS pages (
   blocks TEXT,
   published_blocks TEXT,
   publish_at TEXT,
+  live_check TEXT,
   change_log TEXT,
   updated_at TEXT,
   updated_by TEXT
