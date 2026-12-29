@@ -39,6 +39,7 @@ import { renderListSection, renderDrawer, renderFormSection, renderField, primar
          statusPill, rowActions, panel, panelList } from './ui.js';
 import { section as sectionCfg, columnsOf, filtersOf } from './sections.js';
 import { churchDate } from './when.js';
+import { addressBook } from './publication.js';
 import { slugify as pageSlugify, uniqueSlug } from './pages.js';
 import { newBlock, sanitizeBlocks, starterBlocks } from './blocks.js';
 
@@ -631,8 +632,7 @@ async function createEvent(env, currentUser, form) {
       if (!clash) break;
       pageId = 'page-' + Math.random().toString(36).slice(2, 8);
     }
-    const taken = await env.DB.prepare('SELECT slug FROM pages').all().catch(() => ({ results: [] }));
-    const slug = uniqueSlug(pageSlugify(name), new Set((taken.results || []).map((p) => p.slug)));
+    const slug = uniqueSlug(pageSlugify(name), await addressBook(env.DB));
     await env.DB.prepare(
       "INSERT INTO pages (id, title, menu_label, slug, parent_id, sort, template, status, in_menu, seo_description, blocks, updated_at, updated_by) " +
       "VALUES (?, ?, '', ?, NULL, 999, 'standard', 'draft', 0, '', ?, ?, ?)"

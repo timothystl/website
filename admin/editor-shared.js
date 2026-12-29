@@ -1,3 +1,4 @@
+import { addressIssue } from './publication.js';
 // ── THE BLOCK EDITOR'S SHARED SCAFFOLDING ───────────────────────────────
 // Everything Site Pages (admin/pages.js) and Ministries (admin/ministries.js)
 // need in common, plus the self-filling-block data bundle every published
@@ -577,7 +578,7 @@ export async function promoteScheduledPages(env) {
   let promoted = 0;
   try {
     const due = await env.DB.prepare(
-      'SELECT id, title, blocks FROM pages WHERE publish_at IS NOT NULL AND publish_at <= ?'
+      'SELECT id, title, slug, external_url, publish_at, updated_at, blocks FROM pages WHERE publish_at IS NOT NULL AND publish_at <= ?'
     ).bind(nowIso).all();
     for (const row of due.results || []) {
       const blocks = sanitizeBlocks(parseBlocks(row.blocks));
@@ -588,14 +589,15 @@ export async function promoteScheduledPages(env) {
       // so it is the other place this has to be checked. Skipped rather than
       // promoted; publish_at is left alone so it is retried on the next
       // sweep rather than silently dropped.
-      if (missingNativeForm(row.id, blocks)) continue;
+      if (!blocks.length || row.external_url || missingNativeForm(row.id, blocks) || await addressIssue(env.DB,row.id,row.slug)) continue;
       const json = JSON.stringify(blocks);
-      await env.DB.prepare(
-        "UPDATE pages SET published_blocks = ?, status = 'published', publish_at = NULL, change_log = '[]', updated_at = ? WHERE id = ?"
-      ).bind(json, nowIso, row.id).run();
+      const saved = await env.DB.prepare(
+        "UPDATE pages SET published_blocks = ?, status = 'published', publish_at = NULL, change_log = '[]', updated_at = ? WHERE id = ? AND publish_at = ? AND updated_at IS ?"
+      ).bind(json, nowIso, row.id, row.publish_at, row.updated_at).run();
+      if (!saved.meta?.changes) continue;
+      promoted += 1;
       await env.DB.prepare('INSERT INTO page_revisions (page_id, blocks, note, created_at, created_by) VALUES (?, ?, ?, ?, ?)')
         .bind(row.id, json, 'Published on schedule', nowIso, 'scheduled').run();
-      promoted += 1;
     }
   } catch (e) {
     console.error('Scheduled site page publish failed:', e && e.message);

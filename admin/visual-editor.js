@@ -3,7 +3,10 @@ export const VISUAL_EDITOR_JS = `// Shared visual controls injected into the can
 var lpTarget=null,lpPhase='live';
 function lpP(b){return b.pilot||(b.pilot={});}
 function lpFinish(label){note(label);renderTop();renderRail();renderChanges();scheduleSave();}
-function lpRenderDecorations(){window.pilotDecorate(el.edPaper,S.blocks.map(b=>{const n=blockNode(b.id),resolved=n?.dataset.visualDesign?JSON.parse(n.dataset.visualDesign):{};return {...b,pilot:{...b.pilot,stamp:b.pilot?.stamp?{...b.pilot.stamp,fromInstant:resolved.stamp?.fromInstant,untilInstant:resolved.stamp?.untilInstant}:undefined}}}),lpPhase);}
+function lpRenderDecorations(){
+ const phase=document.getElementById('lpPhase');
+ if(phase)phase.parentElement.hidden=!S.blocks.some(b=>b.type==='countdown'||b.type==='photobanner'||b.pilot?.stamp);
+ window.pilotDecorate(el.edPaper,S.blocks.map(b=>{const n=blockNode(b.id),resolved=n?.dataset.visualDesign?JSON.parse(n.dataset.visualDesign):{};return {...b,pilot:{...b.pilot,stamp:b.pilot?.stamp?{...b.pilot.stamp,fromInstant:resolved.stamp?.fromInstant,untilInstant:resolved.stamp?.untilInstant}:undefined}}}),lpPhase);}
 var lpSetCanvas=setCanvas;setCanvas=function(html){lpSetCanvas(html);if(!S.config)return;lpInsertPoints();lpRenderDecorations();};
 var lpRestyle=restyle;restyle=function(b){lpRestyle(b);lpRenderDecorations();};
 
@@ -43,13 +46,36 @@ function lpBoot(){
  document.getElementById('lpPreview').onclick=async()=>{const win=window.open('about:blank','_blank');await flushDraft();if(S.dirty){win?.close();toast('Save the draft before previewing.');return}if(win){win.opener=null;win.location.href='/pages/'+encodeURIComponent(S.slug)+'/preview'}};
  const pal=document.querySelector('.ed-pal');document.querySelector('.ed').appendChild(pal);
  document.getElementById('lpInsert').onclick=()=>{if(document.body.classList.contains('lp-inserting'))document.body.classList.remove('lp-inserting');else lpOpenInsert(S.selectedId?{id:S.selectedId,side:'after'}:null)};
- document.getElementById('lpOutline').onclick=()=>{document.body.classList.toggle('lp-outline');S.blocksOpen=true;el.edBlockRail.classList.remove('ed-rail--shut');fitPaper()};
- document.getElementById('lpSettings').onclick=()=>{document.body.classList.toggle('lp-settings');document.body.classList.remove('lp-focus');fitPaper()};
+ document.getElementById('lpOutline').onclick=()=>{document.body.classList.remove('lp-focus');if(isNarrow())document.body.classList.remove('lp-settings');document.body.classList.toggle('lp-outline');S.blocksOpen=true;el.edBlockRail.classList.remove('ed-rail--shut');fitPaper()};
+ document.getElementById('lpSettings').onclick=()=>{if(isNarrow())document.body.classList.remove('lp-outline');document.body.classList.toggle('lp-settings');document.body.classList.remove('lp-focus');fitPaper()};
  document.getElementById('lpFocus').onclick=()=>{document.body.classList.toggle('lp-focus');fitPaper()};
  document.getElementById('lpPhase').onchange=e=>{lpPhase=e.target.value;lpRenderDecorations()};
 
  el.edHint.querySelector('span').textContent='Insert a block where you need it. Drop beside another block for columns. Click a block for settings; drag the divider to resize.';
- el.edHint.style.display='';
+ el.edHint.style.display=S.hint?'':'none';
+ const panelPosition=()=>document.body.style.setProperty('--panel-top',bar.getBoundingClientRect().bottom+'px');
+ const observer=new ResizeObserver(panelPosition);
+ [bar,el.edHint,document.getElementById('edCheck'),document.querySelector('.ed-top')].forEach(node=>observer.observe(node));
+ const syncTools=()=>{
+   for(const [id,mode] of [['lpInsert','inserting'],['lpOutline','outline'],['lpSettings','settings'],['lpFocus','focus']]){
+     const button=document.getElementById(id);
+     const on=document.body.classList.contains('lp-'+mode);
+     button.setAttribute('aria-pressed',String(on));
+     if(mode==='focus')button.textContent=on?'Exit focus':'Expand canvas';
+   }
+ };
+ new MutationObserver(syncTools).observe(document.body,{attributes:true,attributeFilter:['class']});
+ syncTools();
+ lpRenderDecorations();
+ document.getElementById('lpCloseInsert').onclick=()=>document.body.classList.remove('lp-inserting');
+ document.addEventListener('keydown',async e=>{
+   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){
+     e.preventDefault();
+     if(S.savingPage)await savePageMeta();
+     await flushDraft();
+     toast(S.dirty||S.metaError?'Still unsaved. Check your changes.':'Draft saved');
+   }
+ });
  el.edPaper.addEventListener('click',e=>{const plus=e.target.closest('.lp-insert');if(plus){e.preventDefault();e.stopImmediatePropagation();lpOpenInsert(plus.dataset.group?{group:plus.dataset.group,column:+plus.dataset.slot}:{id:plus.dataset.before,side:'before'})}},true);
  el.edPaper.addEventListener('dragover',e=>{if(!S.dragType&&!S.dragId)return;const target=lpTargetAt(e);if(!target)return;e.preventDefault();e.stopImmediatePropagation();el.edPaper.querySelectorAll('.lp-target').forEach(x=>x.classList.remove('lp-target'));(e.target.closest('.lp-insert,.tlcb,.lp-column'))?.classList.add('lp-target');say(target.group?'Drop into column':target.side==='left'||target.side==='right'?'Drop '+target.side+' to create columns':'Insert '+target.side);const r=el.edCanvas.getBoundingClientRect();if(e.clientY>r.bottom-70)el.edCanvas.scrollTop+=20;if(e.clientY<r.top+70)el.edCanvas.scrollTop-=20;},true);
  el.edPaper.addEventListener('drop',async e=>{if(!S.dragType&&!S.dragId)return;const t=lpTargetAt(e);if(!t)return;e.preventDefault();e.stopImmediatePropagation();const b=S.dragId?findBlock(S.dragId):await freshBlock(S.dragType),fresh=!S.dragId;if(t.id!==b?.id)await lpPlace(b,t,fresh);clearDrag();el.edPaper.querySelectorAll('.lp-target').forEach(x=>x.classList.remove('lp-target'));},true);
@@ -99,7 +125,7 @@ saveDraft=async function(){
  clearTimeout(saveTimer);if(visualSave){await visualSave;if(S.dirty)return saveDraft();return}
  if(!S.dirty)return;
  const snapshot=JSON.stringify(S.blocks);
- visualSave=(async()=>{try{const out=await api(API+'/page/'+encodeURIComponent(S.slug)+'/draft',{method:'POST',body:JSON.stringify({blocks:JSON.parse(snapshot),changes:S.changes,expected_updated_at:S.updatedAt})});S.updatedAt=out.saved_at||S.updatedAt;S.dirty=JSON.stringify(S.blocks)!==snapshot;S.saved=now();S.status=out.status||S.status;renderTop();if(S.dirty)scheduleSave()}catch(err){toast('Draft was not saved: '+err.message);throw err}})();
+ visualSave=(async()=>{try{const out=await api(API+'/page/'+encodeURIComponent(S.slug)+'/draft',{method:'POST',body:JSON.stringify({blocks:JSON.parse(snapshot),changes:S.changes,expected_updated_at:S.updatedAt})});S.updatedAt=out.saved_at||S.updatedAt;S.dirty=JSON.stringify(S.blocks)!==snapshot;S.saved=now();S.status=out.status||S.status;renderTop();if(S.dirty)scheduleSave()}catch(err){el.edSaved.textContent='Unsaved';checkMessage('warning','Draft was not saved. '+err.message,()=>saveDraft());throw err}})();
  try{await visualSave}catch(err){return}finally{visualSave=null}
 };
 var visualApi=api;api=async function(path,opts){

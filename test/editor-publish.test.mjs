@@ -31,7 +31,7 @@ await page.route('https://**', (route) => route.fulfill({ status: 200, contentTy
 const load = async () => {
   await page.goto(base + '/ministries/editor/music', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.ed-paper .tlcb');
-  await page.click('#edHintX').catch(() => {});
+  if (await page.locator('#edHintX').isVisible()) await page.click('#edHintX');
 };
 await load();
 

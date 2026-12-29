@@ -1,3 +1,4 @@
+import { revision } from './admin/publication.js';
 import { CALENDAR_LINK_SCHEMA, CALENDAR_NEWS_LINK_INDEX, calendarLink, refreshCalendarLinks } from './admin/calendar-google.js';
 // Timothy Lutheran Church — Newsletter Admin Worker
 // Purpose: Serves admin.timothystl.org — newsletter, news, sermons, youth pages, gym rentals, voter pages
@@ -283,6 +284,7 @@ function bumpContentStamp(env, ctx) {
   // an error page. The worst case is that the site keeps its copy until the
   // hard ceiling in site-worker.js expires it.
   try { ctx.waitUntil(p); } catch (_) {}
+  return p;
 }
 
 function bustPagesCache(env, ctx) {
@@ -913,7 +915,7 @@ function valuePhotoUploadScript() {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(promoteScheduledPages(env));
+    ctx.waitUntil(promoteScheduledPages(env).then(count => count && bumpContentStamp(env, ctx)));
     ctx.waitUntil((async()=>{await env.DB.prepare(CALENDAR_LINK_SCHEMA).run();await env.DB.prepare(CALENDAR_NEWS_LINK_INDEX).run();await refreshCalendarLinks(env);})());
     ctx.waitUntil((async () => {
       await env.DB.prepare(DB_INIT_CHMS_FORWARD_OUTBOX).run();
@@ -1426,14 +1428,14 @@ export default {
       '/newsletter',                                // → the newsletterarchive block (/newsletter/hide, /unhide)
       '/ministries/update',                         // → a ministry's core value places its card under Welcome/Receive/Grow/Go
     ];
-    if (method === 'POST' && PAGE_DATA_PREFIXES.some((pre) => path.startsWith(pre))) {
+    if (method === 'POST' && !path.endsWith('/verify') && PAGE_DATA_PREFIXES.some((pre) => path.startsWith(pre))) {
       bustPagesCache(env, ctx);
     }
     // The editor's own bundle, on its own narrower list — see
     // EDITOR_PAGE_DATA_PREFIXES for why it is not this one. Not inside the
     // branch above: /pages/details is under a prefix that busts the edge copy,
     // and /menu/appearance/publish is under one that does not.
-    if (method === 'POST' && EDITOR_PAGE_DATA_PREFIXES.some((pre) => path.startsWith(pre))) {
+    if (method === 'POST' && !path.endsWith('/verify') && EDITOR_PAGE_DATA_PREFIXES.some((pre) => path.startsWith(pre))) {
       bustEditorPageData(env);
     }
 
@@ -3071,7 +3073,7 @@ export default {
         if (chromeOnly) return Object.assign({}, full, { rendered: {} });
         return full;
       };
-      const leanHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600' };
+      const leanHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' };
 
       // Served from the edge once built — the whole payload is the same for
       // every visitor, and rebuilding it means five queries plus rendering
@@ -3129,6 +3131,7 @@ export default {
         const children = list.filter((c) => c.parent_id === r.id).map(publicPage);
         // The stylesheet ships once for the whole response, not once per page.
         rendered[r.id] = fixUrl(renderPage(blocks, { slug: r.id, template: r.template, data, children, asideTop: r.aside_top || 0, withCss: false }));
+        if (rendered[r.id]) rendered[r.id] += '<span hidden data-tlc-revision="' + await revision(r) + '"></span>';
       }
       const redirects = await env.DB.prepare('SELECT from_slug, to_slug FROM page_redirects').all().catch(() => ({ results: [] }));
       // The navigation, resolved server-side so the site never has to work out
@@ -6416,7 +6419,11 @@ ${PAYROLL_HTML}`, 'Payroll');
     {
       const editorShared = {
         sharedEditorApi, editorPageData, pageLayoutContext, linkTargets,
-        promoteScheduledPages, missingNativeForm, NATIVE_FORM_REQUIRED_TYPE,
+        promoteScheduledPages: async env => {
+          const count = await promoteScheduledPages(env);
+          if (count) await bumpContentStamp(env, ctx);
+          return count;
+        }, missingNativeForm, NATIVE_FORM_REQUIRED_TYPE,
         MINISTRY_EDITOR_HTML, ctx,
       };
       const pagesR = await handlePagesRoutes(request, env, path, method, currentUser, url,
@@ -8560,7 +8567,7 @@ ${sidebarShell('users', currentUser, '', await pageBadges())}
       if (!hasPermission(currentUser, 'users_manage')) return new Response('Access denied.', { status: 403 });
       const form = await request.formData();
       const username = (form.get('username') || '').trim();
-      const email = (form.get('email') || '').trim().toLowerCase() || null;
+      const email = (form.get('email') || '').trim().toLowerCase();
       const password = form.get('password') || '';
       const password2 = form.get('password2') || '';
       if (!username || !password) return new Response('Username and password required.', { status: 400 });
@@ -8749,7 +8756,7 @@ ${sidebarShell('users', currentUser, '', await pageBadges())}
       // ARE, and the rule has to hold against a stale tab or a crafted POST —
       // not merely against the markup — because the thing that was writing it
       // was never a person in the first place, it was a password manager.
-      const email = (form.get('email') || '').trim().toLowerCase() || null;
+      const email = (form.get('email') || '').trim().toLowerCase();
       const active = form.get('active') === '1' ? 1 : 0;
       // Dynamic per-event keys (event_<id>_manage) never live in the static
       // PERMISSIONS object, so they are read off the event list itself —

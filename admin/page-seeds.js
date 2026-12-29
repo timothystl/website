@@ -350,7 +350,8 @@ export const PAGE_SEEDS = {
           "title": "Request a Caregiver",
           "body": "<p>If you or someone you know is going through a difficult time, reaching out is the first step. Everything is kept strictly confidential.</p>",
           "linkLabel": "Contact the office",
-          "url": "mailto:dinger@timothystl.org"
+          "url": "mailto:dinger@timothystl.org",
+          "value": ""
         },
         {
           "img": "",
@@ -358,12 +359,14 @@ export const PAGE_SEEDS = {
           "title": "Become a Stephen Minister",
           "body": "<p>Stephen Ministers complete approximately 50 hours of training before being commissioned. New training cohorts form periodically.</p>",
           "linkLabel": "Inquire about training",
-          "url": "mailto:dinger@timothystl.org"
+          "url": "mailto:dinger@timothystl.org",
+          "value": ""
         }
       ],
       "links": [],
       "logos": false,
       "feature": false,
+      "byValue": false,
       "card": "off",
       "cardShows": "services",
       "cardEyebrow": "",

@@ -36,7 +36,7 @@ await page.route('https://**', (route) => route.fulfill({ status: 200, contentTy
 const reload = async () => {
   await page.goto(base + '/ministries/editor/music', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.ed-paper .tlcb');
-  await page.click('#edHintX').catch(() => {});
+  if (await page.locator('#edHintX').isVisible()) await page.click('#edHintX');
 };
 await reload();
 
@@ -81,17 +81,17 @@ let sel = () => page.evaluate(() => {
   const n = document.querySelector('.tlcb--textphoto');
   return { bg: n.style.getPropertyValue('--tlcb-bg').trim(), ink: n.style.getPropertyValue('--tlcb-ink').trim() };
 });
-eq((await sel()).bg, '#1E2D4A', 'navy background applied');
-eq((await sel()).ink, '#F3EDE1', 'ink auto-switched to Cream on a dark background');
+eq((await sel()).bg, '#0B3C5C', 'navy background applied');
+eq((await sel()).ink, '#F7F9FB', 'ink auto-switched to Cream on a dark background');
 eq(await page.locator('[data-k="ink:0"]').getAttribute('aria-disabled'), 'true', 'dark-background-unreadable ink is marked disabled');
 // force: the swatch is aria-disabled, which Playwright honors as "not
 // actionable" — but a real mouse can still hit it, and the handler must refuse.
 await page.click('[data-k="ink:0"]', { force: true });
 await settle(120);
-eq((await sel()).ink, '#F3EDE1', 'clicking an unreadable ink changes nothing');
+eq((await sel()).ink, '#F7F9FB', 'clicking an unreadable ink changes nothing');
 await page.click('[data-k="ink:4"]'); // Gold
 await settle(120);
-eq((await sel()).ink, '#C9973A', 'a readable ink can be chosen');
+eq((await sel()).ink, '#F2C14E', 'a readable ink can be chosen');
 await page.click('[data-k="bg:0"]'); // back to Parchment
 await settle(120);
 eq((await sel()).ink, '#3A3A4A', 'going back to a light background restores a dark ink');
@@ -234,7 +234,7 @@ eq(await page.locator('.ed-paper .tlcb--textphoto .tlcb-stamp').textContent(), '
 ok((await page.textContent('#edChanges')).includes('Stamp → Upcoming'), 'change log records the stamp');
 await page.click('[data-k="tone:2"]');
 await settle(400);
-ok((await page.getAttribute('.ed-paper .tlcb--textphoto .tlcb-stamp', 'style')).includes('#4A5E3A'), 'stamp tone applied');
+ok((await page.getAttribute('.ed-paper .tlcb--textphoto .tlcb-stamp', 'style')).includes('#1A5C3E'), 'stamp tone applied');
 await page.click('[data-k="corner:tl"]');
 await settle(400);
 ok((await page.getAttribute('.ed-paper .tlcb--textphoto .tlcb-stamp', 'class')).includes('tlcb-stamp--tl'), 'stamp corner applied');
@@ -347,7 +347,7 @@ const afterReset = await page.evaluate(() => {
   const n = document.querySelector('.tlcb--textphoto');
   return { bg: n.style.getPropertyValue('--tlcb-bg').trim(), body: n.style.getPropertyValue('--tlcb-body').trim() };
 });
-eq(afterReset.bg, '#FBF8F3', 'reset restores the default background');
+eq(afterReset.bg, '#FFFFFF', 'reset restores the default background');
 eq(afterReset.body, 'calc(15px * var(--tlcb-scale, 1))', 'reset restores the default text size');
 ok((await page.textContent('#edChanges')).includes('Reset text + photo'), 'reset is logged');
 
