@@ -467,6 +467,32 @@ export function issueStatus(row) {
   return { tone: 'good', label: 'Draft' };
 }
 
+// The day an issue went out, or is due to, as 'YYYY-MM-DD' in church time.
+// A sent issue answers with its recorded send, not the publish date typed on
+// the form — a duplicate inherits that date from the original, so it can be
+// weeks off. Issues from before sends were recorded fall back to publish date.
+export function issueDate(row) {
+  const day = (v) => {
+    if (!v) return '';
+    const s = String(v);
+    if (s.length <= 10) return s;
+    const d = new Date(s);
+    return isNaN(d) ? '' : churchDate(d);
+  };
+  return (isSent(row) && day(row.sent_at)) || day(row.scheduled_send_at) || day(row.published_at) || '';
+}
+
+// Unsent work first, then everything that has gone out, newest first in each.
+// ⚠ "Unsent" is not `status = 'draft'`: an issue mailed through an older path
+// can still carry that status, which used to pin sent issues above drafts.
+// Nor is it only !isSent(): a legacy published issue has no send record.
+export function sortIssues(rows) {
+  const unsent = (r) => !isSent(r) && (r.status === 'draft' || r.approval_status === 'pending'
+    || Date.parse(r.scheduled_send_at || '') > Date.now());
+  return [...(rows || [])].sort((a, b) =>
+    (unsent(b) - unsent(a)) || issueDate(b).localeCompare(issueDate(a)) || (b.id - a.id));
+}
+
 export function sendSummary(row) {
   if (!isSent(row)) return 'Not sent';
   const when = row.sent_at ? new Date(row.sent_at) : null;

@@ -65,7 +65,7 @@ export const SECTIONS = {
   newsletter: {
     label: 'Newsletter', glyph: '✎', title: 'Newsletter', purpose: 'Weekly issues, assembled from news posts, events, and Bible classes already in the admin — then approved and sent.',
     action: '+ New issue', search: 'Search issues', filters: ['All', 'Draft', 'Awaiting approval', 'Sent'],
-    columns: [['Issue', '2.4fr'], ['Sends', '1fr'], ['Date', '1.1fr'], ['Status', '1.2fr']],
+    columns: [['Issue', '2.4fr'], ['Sends', '.6fr'], ['Date', '1.1fr'], ['Status', '150px']],
     note: 'An issue pulls from News & Events and Christian Ed rather than asking you to retype them — change a post and the unsent issue follows.'
   },
   news: {

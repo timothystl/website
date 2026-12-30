@@ -9,7 +9,7 @@ import {
   BLOCKS, BLOCK_KEYS, parseBlocks, serializeBlocks, blockOn,
   AUDIENCES, normalizeAudience, subjectAdvice, preheaderAdvice,
   SUBJECT_LIMIT, PREHEADER_LIMIT, isSent, canEdit, approvalState,
-  issueStatus, sendSummary, parseSubscriberCsv,
+  issueStatus, issueDate, sortIssues, sendSummary, parseSubscriberCsv,
   parseExtras, extrasFromForm, serializeExtras, MAX_EXTRA_NOTES,
   prettyClock, eventRowFromPost, orderEventRows, defaultUpcomingEventIds,
   NEWSLETTER_PUBLIC_WHERE_SQL, supersededIds, hasConflict,
@@ -169,6 +169,21 @@ group('the issue list');
   eq(sendSummary({ status: 'sent' }), 'Sent', 'a sent issue with no record still reads sensibly');
 }
 
+
+group('the issue list runs newest first');
+{
+  eq(issueDate({ sent_at: '2026-12-11T03:00:00Z', published_at: '2026-12-01' }), '2026-12-10',
+    'a sent issue is dated by its real send, in church time');
+  eq(issueDate({ beehiiv_id: 'x', published_at: '2026-03-01' }), '2026-03-01', 'an old send falls back to its publish date');
+  const order = sortIssues([
+    { id: 1, status: 'draft', brevo_campaign_id: 'c', published_at: '2026-11-24' },
+    { id: 2, status: 'published', sent_at: '2026-12-17T15:00:00Z', published_at: '2026-12-01' },
+    { id: 3, status: 'published', published_at: '2026-12-10' },
+    { id: 4, status: 'draft', published_at: '2026-12-01' },
+    { id: 5, status: 'published', sent_at: '2026-12-01T15:00:00Z', published_at: '2026-12-01' },
+  ]).map((r) => r.id).join(',');
+  eq(order, '4,2,3,5,1', 'unsent first, then newest send; a sent issue still marked draft is not pinned');
+}
 
 group('the subscriber CSV import');
 {
