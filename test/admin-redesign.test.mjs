@@ -1291,6 +1291,9 @@ group('the newsletter list');
   has(body, 'Sent Fri, Jul 24', 'and says when, as a date somebody can read');
   has(body, 'Sends Tue, Dec 1', 'an unsent issue says when it will go instead');
   has(body, 'Duplicate as draft', 'and offers duplication rather than editing');
+  const tracks = [...body.matchAll(/class="tlc-(?:thead|row)"[^>]*grid-template-columns:([^;"]+)/g)].map((m) => m[1]);
+  ok(tracks.length === 3 && new Set(tracks).size === 1 && !/content|auto/.test(tracks[0]),
+    'header and rows share fixed tracks, so the columns line up');
   has(body, 'change a post and the unsent issue follows', 'the note is the design’s wording, not mine');
 }
 

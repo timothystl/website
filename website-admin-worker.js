@@ -176,7 +176,7 @@ import {
 } from './admin/editor-shared.js';
 import { publicMenu, publicFooter, handleMenuRoutes } from './admin/menu.js';
 import { diffSummary, auditGroup, canRollback as auditCanRollback, rollbackNote, actionTone } from './admin/audit.js';
-import { isSent as isNewsletterSent, issueStatus, sendSummary, parseSubscriberCsv,
+import { isSent as isNewsletterSent, issueStatus, issueDate, sortIssues, sendSummary, parseSubscriberCsv,
          parseExtras, MAX_EXTRA_NOTES, normalizePastorNoteHeading,
          NEWSLETTER_PUBLIC_WHERE_SQL, supersededIds, handleNewsletterRoutes } from './admin/newsletter.js';
 import { screenSubmission, formConfig, forwardToChms, retryChmsForwards, RECEIPTS_SCHEMA, claimDelivery, finishDelivery, deliverOffice,
@@ -8977,7 +8977,7 @@ ${sidebarShell('audit', currentUser, '', await pageBadges())}
 
     // ── DASHBOARD ──
     const newsletters = await env.DB.prepare(
-      "SELECT id, subject, published_at, format, status, created_at, approval_status, scheduled_send_at, sent_at, sent_count, beehiiv_id, brevo_campaign_id, supersedes_id, hidden_from_site FROM newsletters ORDER BY CASE WHEN status = 'draft' THEN 0 ELSE 1 END, published_at DESC"
+      "SELECT id, subject, published_at, format, status, created_at, approval_status, scheduled_send_at, sent_at, sent_count, beehiiv_id, brevo_campaign_id, supersedes_id, hidden_from_site, schedule_state FROM newsletters"
     ).all();
 
     const msgParam = url.searchParams.get('msg');
@@ -9052,7 +9052,7 @@ ${sidebarShell('audit', currentUser, '', await pageBadges())}
       alertHtml = `<div class="alert alert-info">That issue has already been sent, so it can't be approved or rejected. Duplicate it as a draft to work from a copy.</div>`;
     }
 
-    const rows = newsletters.results;
+    const rows = sortIssues(newsletters.results);
 
     // How many an issue went to, or — for one not yet sent — how many it would
     // go to today. Both answer the question somebody brings to this column;
@@ -9069,9 +9069,9 @@ ${sidebarShell('audit', currentUser, '', await pageBadges())}
       : await env.DB.prepare('SELECT COUNT(*) AS n FROM newsletter_subscribers').first().catch(() => null);
 
     const dateCell = (r, sent) => {
-      const iso = r.published_at || r.scheduled_send_at || r.sent_at || '';
+      const iso = issueDate(r);
       if (!iso) return 'No date yet';
-      const d = new Date(iso.length <= 10 ? iso + 'T12:00:00' : iso);
+      const d = new Date(iso + 'T12:00:00');
       if (isNaN(d)) return escapeHtml(iso);
       const when = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
       return `${sent ? 'Sent' : 'Sends'} ${escapeHtml(when)}`;
@@ -9134,7 +9134,9 @@ ${sidebarShell('newsletter', currentUser, `<a href="https://timothystl.org/news"
     rows: listRows,
     pageSize: 10,
     // A sent row carries Duplicate · Remove from website · View.
-    actionsWidth: 'max-content',
+    // Must be a fixed width: every row is its own grid, so a content-sized
+    // track differs per row and the columns stop lining up with the header.
+    actionsWidth: '280px',
     noun: 'issue', nounPlural: 'issues',
     empty: 'No newsletters yet.',
     // The design's one ◆ line. The read-only rule is not stated here because the
