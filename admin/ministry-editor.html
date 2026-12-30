@@ -1839,11 +1839,24 @@ function pageTabHtml() {
     '</div>';
 }
 
+var inspectorContext = null;
 function renderInspector() {
+  // Both patch() and the later preview response rebuild this panel. Read
+  // the current position each time, since the user may already have scrolled.
+  var context = JSON.stringify([S.slug, S.tab, S.tab === 'page' ? null : S.selectedId]);
+  var samePanel = context === inspectorContext;
+  var top = samePanel ? el.edInspBody.scrollTop : 0;
+  inspectorContext = context;
+  rebuildInspector(samePanel);
+  // The browser clamps this to the new bottom when the list shrinks.
+  el.edInspBody.scrollTop = top;
+}
+
+function rebuildInspector(samePanel) {
   // Rebuilding the panel loses focus; put it back on the same control so the
   // keyboard path through a stepper or a swatch row survives a re-render.
   var active = document.activeElement;
-  var focusKey = active && active.closest && active.closest('#edInspBody') ? active.getAttribute('data-k') : null;
+  var focusKey = samePanel && active && active.closest && active.closest('#edInspBody') ? active.getAttribute('data-k') : null;
   // ⚠ AND THE CARET HAS TO GO BACK TO WHERE IT WAS, NOT JUST THE FOCUS.
   // `.focus()` alone lands a fresh input's caret at position 0 — so typing a
   // URL, pausing mid-address for the debounced rerender to land, and typing
@@ -1905,7 +1918,7 @@ function renderInspector() {
   if (focusKey) {
     var back = el.edInspBody.querySelector('[data-k="' + focusKey.replace(/"/g, '') + '"]');
     if (back) {
-      back.focus();
+      back.focus({ preventScroll: true });
       // Clamped to the new value's length: the server may have trimmed or
       // sanitized a character or two, and a caret past the end of the text
       // is where a browser puts it anyway — this just makes that explicit
