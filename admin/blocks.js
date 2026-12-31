@@ -825,8 +825,13 @@ export const BLOCK_DEFS = {
   download: {
     label: 'File download', glyph: '⤓',
     align: true,
-    defaults: { title: 'A document to download', body: 'PDF', spaceAbove: 16, spaceBelow: 16 },
-    url: true, urlLabel: 'File URL',
+    // It held one file on the block itself (title + url) before it took a
+    // list; downloadItems() reads those older blocks. `title` stays unused.
+    defaults: { spaceAbove: 16, spaceBelow: 16 },
+    items: true, itemFields: ['title', 'url'], itemUrlFields: ['url'], itemFileFields: ['url'],
+    itemLabel: 'File',
+    itemPlaceholders: { title: 'What the file is', url: 'PDF, Word, Excel, PowerPoint, or a link — Google Drive, etc.' },
+    defaultItems: [{ title: 'A document to download', url: '' }],
   },
 
   // A list of files, where `download` is one. A confirmation packet, a set of
@@ -1995,10 +2000,51 @@ export function newBlock(type, over = {}) {
   }, over));
 }
 
+// A File download block saved before it took a list carries its one file as
+// title + url. Reading it here means live pages need no republish.
+function downloadItems(b) {
+  if (Array.isArray(b.items) && b.items.length) return b.items;
+  return b.title || b.url ? [{ title: b.title || '', url: b.url || '' }] : [];
+}
+
+// One file row, shared by File download and Documents so the two never come
+// to look like different ideas of what a file link is.
+function fileKind(href) {
+  let u;
+  try { u = new URL(href, 'https://timothystl.org'); } catch (_) { return ['FILE', 'Link']; }
+  if (u.hostname === 'docs.google.com') {
+    if (u.pathname.startsWith('/document/')) return ['DOC', 'Google Drive document'];
+    if (u.pathname.startsWith('/spreadsheets/')) return ['XLS', 'Google Drive spreadsheet'];
+    if (u.pathname.startsWith('/presentation/')) return ['PPT', 'Google Drive slides'];
+  }
+  if (/^(docs|drive)\.google\.com$/.test(u.hostname)) return ['FILE', 'Google Drive file'];
+  let name = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
+  try { name = decodeURIComponent(name); } catch (_) {}
+  const ext = (/\.([a-z]{3,4})$/i.exec(name) || [])[1];
+  const known = { pdf: 'PDF', doc: 'DOC', docx: 'DOC', xls: 'XLS', xlsx: 'XLS', csv: 'CSV', ppt: 'PPT', pptx: 'PPT' };
+  return [known[(ext || '').toLowerCase()] || 'FILE', name.slice(0, 60)];
+}
+function fileRows(items, opts) {
+  return items.map((it, i) => {
+    const href = safeUrl(it.url);
+    const [kind, about] = href ? fileKind(href) : ['FILE', 'No file chosen yet'];
+    const btn = href && !opts.editing
+      ? `<a class="tlcb-btn tlcb-btn--ghost" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Download</a>`
+      : `<span class="tlcb-btn tlcb-btn--ghost">Download</span>`;
+    return `<div class="tlcb-dl">
+      <span class="tlcb-dl-i">${kind}</span>
+      <span class="tlcb-dl-b">${itemField(opts, i, 'title', 'span', 'tlcb-dl-t', esc(it.title || ''), ' data-ph="What the file is"')}
+        <span class="tlcb-dl-m">${esc(about)}</span></span>
+      ${btn}
+    </div>`;
+  }).join('');
+}
+
 // Never trust the client. Client-side clamping is a courtesy; this is the
 // control. A stale tab must not be able to write spaceAbove:900 or a hex color.
 export function sanitizeBlock(b) {
   if (!b || typeof b !== 'object') return null;
+  if (b.type === 'download') b = { ...b, items: downloadItems(b), title: '', url: '', body: '' };
   const def = BLOCK_DEFS[b.type];
   if (!def) return null; // unknown type → dropped entirely
   const richBody = !!def.richBody;
@@ -6125,37 +6171,10 @@ function renderInner(b, opts) {
     return `<div class="tlcb-stack">${renderHead(opts, b)}<div class="tlcb-logos">${logos}</div></div>`;
   }
 
-  if (t === 'download') {
-    const href = safeUrl(b.url);
-    const kind = esc((b.body || 'PDF').slice(0, 6).toUpperCase());
-    const btn = href && !opts.editing
-      ? `<a class="tlcb-btn tlcb-btn--ghost" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Download</a>`
-      : `<span class="tlcb-btn tlcb-btn--ghost">Download</span>`;
-    return `<div class="tlcb-dl">
-      <span class="tlcb-dl-i">${kind}</span>
-      <span class="tlcb-dl-b">${field(opts, b, 'title', 'span', 'tlcb-dl-t', esc(b.title || ''), ' data-ph="What the file is"')}
-        <span class="tlcb-dl-m">${href ? esc(href.split('/').pop().slice(0, 60)) : 'No file chosen yet'}</span></span>
-      ${btn}
-    </div>`;
-  }
+  if (t === 'download') return `<div class="tlcb-rows">${fileRows(downloadItems(b), opts)}</div>`;
 
   if (t === 'documents') {
-    // The single-file version of the row above, reused per row: same
-    // .tlcb-dl markup, so a list of documents and one File download block
-    // never come to look like two different ideas of what a file link is.
-    const rows = (b.items || []).map((it, i) => {
-      const href = safeUrl(it.url);
-      const dl = href && !opts.editing
-        ? `<a class="tlcb-btn tlcb-btn--ghost" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Download</a>`
-        : `<span class="tlcb-btn tlcb-btn--ghost">Download</span>`;
-      return `<div class="tlcb-dl">
-        <span class="tlcb-dl-i">${href && /\.pdf($|\?)/i.test(href) ? 'PDF' : 'FILE'}</span>
-        <span class="tlcb-dl-b">${itemField(opts, i, 'title', 'span', 'tlcb-dl-t', esc(it.title || ''), ' data-ph="What the file is"')}
-          <span class="tlcb-dl-m">${href ? esc(href.split('/').pop().slice(0, 60)) : 'No file chosen yet'}</span></span>
-        ${dl}
-      </div>`;
-    }).join('');
-    return `<div class="tlcb-stack">${renderHead(opts, b, 'Downloads')}<div class="tlcb-rows">${rows}</div></div>`;
+    return `<div class="tlcb-stack">${renderHead(opts, b, 'Downloads')}<div class="tlcb-rows">${fileRows(b.items || [], opts)}</div></div>`;
   }
 
   if (t === 'calendar') {

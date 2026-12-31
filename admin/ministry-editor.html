@@ -556,6 +556,8 @@ var S = {
   // the canvas describes the blocks as they were, so nothing may be committed
   // from it. See commitField.
   canvasStale: false,
+  // A redraw is owed but somebody is typing on the canvas. See canvasField.
+  redrawPending: false, drawnItems: {},
   // Every address on this site that answers — pages, their short links, and
   // redirects. Filled from the editor's boot payload; an empty list simply
   // means no picker and no check, never a broken screen.
@@ -977,12 +979,47 @@ async function refreshCanvas() {
   setCanvas(out.html);
 }
 
+// ── WORDS BEING TYPED OUTRANK A REDRAW ─────────────────────────────────────
+// A redraw replaces every node on the canvas, so one landing while somebody is
+// typing there threw away the words, the caret and the toolbar. Redraws now
+// wait until the field is left; typed words are committed as they go.
+function canvasField() {
+  var a = document.activeElement;
+  if (!a || !a.closest) return null;
+  if (a.closest('.tox') && window.tinymce && window.tinymce.activeEditor) a = window.tinymce.activeEditor.getElement();
+  a = a && a.closest('[contenteditable="true"]');
+  return a && a.dataset.field && el.edPaper.contains(a) ? a : null;
+}
+var typingTimer = null;
+function commitTyping() {
+  clearTimeout(typingTimer);
+  var node = canvasField();
+  if (node) commitField(node);
+}
+// For an action that must redraw now: keep the words, then let go of the field.
+function releaseCanvas() {
+  var node = canvasField();
+  if (!node) return;
+  commitTyping();
+  node.blur();
+}
+var redrawTimer = null;
+function redrawSoon(ms) {
+  clearTimeout(redrawTimer);
+  redrawTimer = setTimeout(function () { if (S.redrawPending) rerender(); }, ms);
+}
+
 function setCanvas(html) {
   if (window.tinymce) { try { window.tinymce.remove(); } catch (_) {} }
   el.edPaper.innerHTML = html;
   // The screen describes the blocks again, so a field on it may be committed
   // from once more.
   S.canvasStale = false;
+  S.redrawPending = false;
+  // Which row objects these nodes were drawn from, so a commit made while the
+  // canvas is behind still finds the right row after a reorder.
+  S.drawnItems = {};
+  S.blocks.forEach(function (b) { S.drawnItems[b.id] = (b.items || []).slice(); });
   // A page whose blocks lead with a hero owns the whole page on the public
   // site, and the canvas has to preview it the same way or the WYSIWYG lies.
   var pageDiv = el.edPaper.querySelector('.tlcb-page');
@@ -1227,6 +1264,7 @@ function note(text) {
 function patch(id, part, label, mode, keepInspector) {
   var b = findBlock(id);
   if (!b) return;
+  if (mode === 'rerender') releaseCanvas();
   pushHistory();
   Object.keys(part).forEach(function (k) { b[k] = part[k]; });
   note(label);
@@ -1358,6 +1396,7 @@ function rerender() {
   return renderChain;
 }
 async function doRerender() {
+  if (canvasField()) { S.redrawPending = true; return; }
   // ⚠ STALE-RESPONSE GUARD. This request round-trips to the Worker and back,
   // which takes real network time — and nothing stops somebody from typing
   // more into a field (the Jump-to name, an item's title, a URL…) while it
@@ -1373,11 +1412,13 @@ async function doRerender() {
   // if they still match, nothing local moved and it is safe to apply; if
   // they differ, somebody typed more, and the debounce that typing already
   // reset will send a fully up-to-date request of its own — this one is
-  // simply dropped rather than allowed to overwrite something newer.
+  // simply dropped rather than allowed to overwrite something newer, and a
+  // fresh redraw is asked for in case nothing else does.
   var sentBody = JSON.stringify({ blocks: S.blocks, slug: S.slug });
   try {
     var out = await api(API + '/render', { method: 'POST', body: sentBody });
-    if (JSON.stringify({ blocks: S.blocks, slug: S.slug }) !== sentBody) return;
+    if (JSON.stringify({ blocks: S.blocks, slug: S.slug }) !== sentBody) { S.redrawPending = true; redrawSoon(700); return; }
+    if (canvasField()) { S.redrawPending = true; return; }
     S.blocks = out.blocks; // take the server's sanitized version back as the truth
     setCanvas(out.html);
     renderRail();
@@ -1425,6 +1466,7 @@ async function saveDraft() {
 // before the page changes underneath it. Switching pages with an unsaved edit
 // in the debounce window would otherwise silently lose it.
 async function flushDraft() {
+  commitTyping();
   clearTimeout(saveTimer);
   if (S.dirty) await saveDraft();
 }
@@ -1480,7 +1522,7 @@ async function writePageMeta() {
     S.savingPage = false;
     // The address may have been cleaned up or made unique on the way in, and
     // the layout may have changed what the canvas should look like.
-    if (out.rerender) { setCanvas(out.html); applySelection(); }
+    if (out.rerender) { if (canvasField()) S.redrawPending = true; else { setCanvas(out.html); applySelection(); } }
     renderTop();
     renderPagesRail();
     if (S.tab === 'page') renderInspector();
@@ -1621,6 +1663,7 @@ async function resetBlock(id) {
 // branch — stepping along the history is not a new edit, and routing them
 // through it would make Undo destroy the thing Redo exists to reach.
 async function undo() {
+  releaseCanvas();
   if (!S.history.length) return;
   var prev = JSON.parse(S.history.pop());
   S.future.push(JSON.stringify(S.blocks));
@@ -1635,6 +1678,7 @@ async function undo() {
 }
 
 async function redo() {
+  releaseCanvas();
   if (!S.future.length) return;
   var next = JSON.parse(S.future.pop());
   S.history.push(JSON.stringify(S.blocks));
@@ -1671,11 +1715,9 @@ function commitField(node) {
   // else, and wrote the wrong card's words over it. Silently: the canvas came
   // back correct a moment later, and only the SAVED draft was wrong.
   //
-  // Nothing genuine is lost by dropping these. A person's own edit is already
-  // committed by the focusout the control's own mousedown fires, before the
-  // patch. Only a commit arriving AFTER the array moved reaches this, and that
-  // one is reading a stale index by definition.
-  if (S.canvasStale) return;
+  // So while the canvas is behind, a row is found by the OBJECT its node was
+  // drawn from (S.drawnItems) and never by index. If that row is gone the
+  // commit is dropped. Block-level fields have no index and are always safe.
   var wrap = node.closest('.tlcb');
   if (!wrap) return;
   var b = findBlock(wrap.dataset.id);
@@ -1685,17 +1727,22 @@ function commitField(node) {
   var d = def(b.type);
   var isRich = fieldIsRich(d, field, itemIdx);
   var value = isRich ? node.innerHTML.trim() : node.textContent.trim();
+  var row = b;
   if (itemIdx != null) {
-    var it = b.items[Number(itemIdx)];
-    if (!it || it[field] === value) return;
-    pushHistory();
-    it[field] = value;
-  } else {
-    if (b[field] === value) return;
-    pushHistory();
-    b[field] = value;
+    row = (b.items || [])[Number(itemIdx)];
+    if (S.canvasStale) {
+      row = (S.drawnItems[b.id] || [])[Number(itemIdx)];
+      if ((b.items || []).indexOf(row) < 0) return;
+    }
   }
-  note((field === 'stamp' ? 'Reworded the stamp on ' : 'Edited text in ') + d.label.toLowerCase());
+  if (!row || row[field] === value) return;
+  // One visit to a field is one undo step, however many times it is saved
+  // along the way.
+  var first = !node.tlcTyping;
+  if (first) pushHistory();
+  node.tlcTyping = true;
+  row[field] = value;
+  if (first) note((field === 'stamp' ? 'Reworded the stamp on ' : 'Edited text in ') + d.label.toLowerCase());
   renderTop(); renderRail(); renderChanges();
   scheduleSave();
 }
@@ -1852,6 +1899,14 @@ function renderInspector() {
   el.edInspBody.scrollTop = top;
 }
 
+// The server trims a trailing space and blanks a half-typed address. Putting
+// its version back into the box somebody is typing in eats their characters.
+function keepTyped(from, to) {
+  if (!from || !to || !/^(text|search|url|email|textarea)$/.test(from.type || '') || from.type !== to.type) return;
+  if (to.value !== from.value) to.value = from.value;
+  if (to.dataset.link) paintLinkWarning(to);
+}
+
 function rebuildInspector(samePanel) {
   // Rebuilding the panel loses focus; put it back on the same control so the
   // keyboard path through a stepper or a swatch row survives a re-render.
@@ -1919,6 +1974,7 @@ function rebuildInspector(samePanel) {
     var back = el.edInspBody.querySelector('[data-k="' + focusKey.replace(/"/g, '') + '"]');
     if (back) {
       back.focus({ preventScroll: true });
+      keepTyped(active, back);
       // Clamped to the new value's length: the server may have trimmed or
       // sanitized a character or two, and a caret past the end of the text
       // is where a browser puts it anyway — this just makes that explicit
@@ -3075,6 +3131,7 @@ function bindStatic() {
     if (actEl) {
       e.preventDefault();
       e.stopPropagation();
+      releaseCanvas();
       var id = wrap.dataset.id;
       var act = actEl.dataset.act;
       if (act === 'dup') return duplicateBlock(id);
@@ -3099,8 +3156,18 @@ function bindStatic() {
   // commit text on blur
   el.edPaper.addEventListener('focusout', function (e) {
     var node = e.target.closest ? e.target.closest('[contenteditable="true"]') : null;
-    if (node) commitField(node);
+    if (!node) return;
+    commitField(node);
+    node.tlcTyping = false;
+    // Long enough for the click that took focus away to finish landing.
+    if (S.redrawPending) redrawSoon(250);
   }, true);
+
+  // Save words while they are being typed, not only once the field is left.
+  el.edPaper.addEventListener('input', function () {
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(commitTyping, 800);
+  });
 
   // Enter should not create block-level markup in single-line fields
   el.edPaper.addEventListener('keydown', function (e) {
@@ -3203,6 +3270,7 @@ function bindStatic() {
 
   // Don't lose an edit to a closed tab
   window.addEventListener('beforeunload', function (e) {
+    commitTyping();
     if (!S.dirty && !S.savingPage && !S.metaError) return;
     try {
       if (S.dirty) navigator.sendBeacon(API + '/page/' + encodeURIComponent(S.slug) + '/draft',
@@ -3659,6 +3727,7 @@ function reviewDraft() {
 }
 async function publish() {
   if (S.publishing) return;
+  commitTyping();
   if (IS_SITE_PAGE && document.body.classList.contains('lp-editor')) {
     var notes = reviewDraft();
     if (notes.length && !confirm(notes.join('\n') + '\n\nPublish anyway?')) return;

@@ -45,6 +45,7 @@ function lpEditButton(node,b){
  const key=node.dataset.list||'items',index=Number(node.dataset.item);
  const item=b[key]?.[index];
  if(!item||S.canvasStale)return;
+ const original=JSON.stringify(item);
  const dialog=document.createElement('dialog');
  dialog.className='lp-quick';
  dialog.setAttribute('aria-label','Edit button');
@@ -64,9 +65,9 @@ function lpEditButton(node,b){
    if(!title||['empty','unusable'].includes(tlcLinkKind(link))||link.startsWith('//')||Array.from(link).some(c=>!c.trim())){
      dialog.querySelector('small').textContent='Enter button text and a valid link, such as /visit or https://example.org.';return;
    }
-   if(findBlock(b.id)?.[key]?.[index]!==item){dialog.close();toast('The button changed. Open it again.');return}
+   if(JSON.stringify(findBlock(b.id)?.[key]?.[index])!==original){dialog.close();toast('The button changed. Open it again.');return}
    dialog.close();
-   if(title!==item.title||link!==item.url)patch(b.id,{[key]:b[key].map((v,i)=>i===index?{...v,title,url:link}:v)},'Edited button','rerender');
+   if(title!==item.title||link!==item.url)patch(b.id,{[key]:findBlock(b.id)[key].map((v,i)=>i===index?{...v,title,url:link}:v)},'Edited button','rerender');
  };
  dialog.showModal();label.select();
 }
@@ -103,7 +104,11 @@ function lpInsertPoints(){
  const last=document.createElement('button');last.className='lp-insert lp-before';last.dataset.before='end';last.textContent='＋ Add a section';el.edPaper.querySelector('.tlcb-page')?.appendChild(last);
 }
 async function lpPlace(block,target,isNew){
- if(!block||S.canvasStale)return;
+ if(!block)return;
+ releaseCanvas();
+ if(S.canvasStale)await rerender();
+ if(S.canvasStale)return;
+ if(!isNew)block=findBlock(block.id)||block;
  pushHistory();const id=block.id;let existing=S.blocks.filter(b=>b.id!==id);const anchor=target?.id?existing.find(b=>b.id===target.id):null;
  delete lpP(block).layout;
  if(target?.group){const members=existing.filter(b=>b.pilot?.layout?.group===target.group);const ref=members[0]?.pilot.layout;if(ref)lpP(block).layout={...ref,column:target.column};const same=members.filter(b=>b.pilot.layout.column===target.column),last=same.at(-1)||members.at(-1);existing.splice(last?existing.indexOf(last)+1:existing.length,0,block);}
@@ -121,7 +126,29 @@ async function lpPlace(block,target,isNew){
 addBlock=async function(type){await lpPlace(await freshBlock(type),lpTarget,true)};
 function lpOptions(key,label,values,value){return '<label>'+label+'<select data-lp="'+key+'">'+values.map(([k,n])=>'<option value="'+k+'"'+(String(value)===k?' selected':'')+'>'+n+'</option>').join('')+'</select></label>'}
 function lpInput(key,label,value,type='text',min='',max='',step='1'){return '<label>'+label+(type==='range'?'<output>'+esc(value)+'</output>':'')+'<input data-lp="'+key+'" aria-label="'+label+'" type="'+type+'" value="'+esc(value)+'"'+(type==='range'?' min="'+min+'" max="'+max+'" step="'+step+'"':'')+'></label>'}
-var lpInspector=renderInspector;renderInspector=function(){lpInspector();const b=findBlock(S.selectedId);if(!b||S.tab!=='block')return;const p=b.pilot||{},st=p.stamp||{},c=p.countdown||{},size=(S.config.SIZES.find(s=>s.key===b.size)||S.config.SIZES[1]);const box=document.createElement('div');box.className='lp-controls';
+// Rebuilding the panel used to shut every open section and drop the caret,
+// because the fields are moved into "More block settings" after focus returns.
+var lpInspector=renderInspector,lpPanel='';
+renderInspector=function(){
+ const body=el.edInspBody,context=JSON.stringify([S.tab,S.selectedId]),same=context===lpPanel;
+ lpPanel=context;
+ if(!same||S.tab!=='block')return lpBuildInspector();
+ const name=d=>d.querySelector('summary')?.textContent,top=body.scrollTop;
+ const open=new Map([...body.querySelectorAll('details')].map(d=>[name(d),d.open]));
+ const from=body.contains(document.activeElement)?document.activeElement:null;
+ const key=from&&['data-k','data-lp','data-in'].find(k=>from.hasAttribute(k));
+ const value=key&&from.getAttribute(key);
+ const start=from?.selectionStart,end=from?.selectionEnd;
+ lpBuildInspector();
+ body.querySelectorAll('details').forEach(d=>{if(open.has(name(d)))d.open=open.get(name(d))});
+ const to=key&&[...body.querySelectorAll('['+key+']')].find(n=>n.getAttribute(key)===value);
+ if(to){
+   to.focus({preventScroll:true});keepTyped(from,to);
+   if(typeof start==='number'&&to.setSelectionRange)try{to.setSelectionRange(start,end)}catch{}
+ }
+ body.scrollTop=top;
+};
+function lpBuildInspector(){lpInspector();const b=findBlock(S.selectedId);if(!b||S.tab!=='block')return;const p=b.pilot||{},st=p.stamp||{},c=p.countdown||{},size=(S.config.SIZES.find(s=>s.key===b.size)||S.config.SIZES[1]);const box=document.createElement('div');box.className='lp-controls';
 box.innerHTML='<span class="lp-pill">This page only</span><details><summary style="margin-top:14px">Layout & spacing</summary>'+lpInput('spaceAbove','Space above',p.spaceAbove??b.spaceAbove,'range',0,160)+lpInput('spaceBelow','Space below',p.spaceBelow??b.spaceBelow,'range',0,160)+lpInput('head','Heading size',p.head??(b.type==='hero'?size.hero:size.head),'range',20,80)+lpInput('body','Body size',p.body??size.body,'range',12,26)+lpInput('line','Line height',p.line??1.6,'range',1.1,2.3,.05)+'<button type="button" data-lp-action="columns">'+(p.layout?'Return this block to full width':'Place in two columns')+'</button>'+ '<button type="button" data-lp-action="overlay">Card over background</button>'+ (p.layout?lpOptions('mode','Section layout',[['columns','Side-by-side columns'],['overlay','Card over background']],p.layout.mode||'columns')+(p.layout.mode==='overlay'?'':lpInput('ratio','Left column width (%)',p.layout.ratio,'range',25,75))+lpOptions('column','Move this block to',(p.layout.mode==='overlay'?[['0','Background area'],['1','Card area']]:[['0','Left column'],['1','Right column']]),p.layout.column)+(p.layout.mode==='overlay'?'':lpOptions('reverse','Mobile stacking',[['false','Left column first'],['true','Right column first']],String(p.layout.reverse))):'')+'</details>';
 if(p.layout?.mode==='overlay')box.innerHTML+='<details open><summary>Overlapping card</summary>'+lpOptions('position','Card position',[['left','Left'],['center','Center'],['right','Right']],p.layout.position||'right')+lpOptions('placement','Card placement',[['edge','Across bottom edge'],['inside','Inside background']],p.layout.placement||'edge')+lpInput('offsetX','Horizontal offset',p.layout.offsetX||0,'range',-500,500)+lpInput('offsetY','Vertical offset',p.layout.offsetY||0,'range',-400,400)+lpInput('overlap','Overlap amount',p.layout.overlap??64,'range',0,160)+lpInput('cardWidth','Card width (%)',p.layout.cardWidth??40,'range',25,90)+lpInput('padding','Card padding',p.layout.padding??24,'range',0,64)+lpInput('radius','Card corners',p.layout.radius??16,'range',0,40)+lpInput('cardColor','Card background',p.layout.cardColor||'#ffffff','color')+lpOptions('shadow','Card shadow',[['true','Soft shadow'],['false','None']],String(p.layout.shadow!==false))+'<small>Drag blocks into Add card content. On tablet and phone the card stacks below the background.</small></details>';
 box.innerHTML+='<details><summary>Stamp design</summary>'+lpInput('stampText','Stamp wording',b.stamp||'')+lpOptions('stamp.shape','Shape',[['original','Original stamp'],['badge','Rounded badge'],['ribbon','Ribbon'],['label','Small label'],['banner','Top banner']],st.shape||'original')+lpInput('stamp.size','Stamp size',st.size||14,'range',10,30)+lpInput('stamp.mobileSize','Mobile stamp size',st.mobileSize||12,'range',10,24)+lpInput('stamp.rotation','Rotation',st.rotation||0,'range',-20,20)+lpInput('stamp.x','Horizontal placement',st.x??75,'range',0,100)+lpInput('stamp.y','Vertical placement',st.y??4,'range',0,100)+lpOptions('stamp.visibility','Visibility',[['always','Always'],['before','Before countdown ends'],['window','Date range']],st.visibility||'always')+lpInput('stamp.from','Show from (church time)',st.from||'','datetime-local')+lpInput('stamp.until','Hide after (church time)',st.until||'','datetime-local')+'<small>Existing stamp colors and pulse remain below. Drag an enabled custom stamp on the page to move it.</small></details>';
@@ -130,6 +157,11 @@ const more=document.createElement('details');more.className='lp-more';const summ
 if(b.type==='connectsignup'){
  const eventField=more.querySelector('#edConnectEvent')?.closest('.ed-sec');
  if(eventField)el.edInspBody.prepend(eventField);
+}
+// The files ARE these blocks, so the list and its Add button come first.
+if(b.type==='download'||b.type==='documents'){
+ const files=more.querySelector('[data-rows=item]')?.closest('.ed-sec');
+ if(files)el.edInspBody.prepend(files);
 }
 box.querySelector('[data-lp-action=columns]').onclick=async()=>{pushHistory();if(p.layout)delete lpP(b).layout;else lpP(b).layout={group:'g'+Date.now().toString(36),column:0,ratio:60,reverse:false};await rerender();renderInspector();lpFinish('Changed layout')};
 box.querySelector('[data-lp-action=overlay]').onclick=async()=>{pushHistory();const group=p.layout?.group||('g'+Date.now().toString(36));if(!p.layout)lpP(b).layout={group,column:0,ratio:60,reverse:false};S.blocks.filter(x=>x.pilot?.layout?.group===group).forEach(x=>Object.assign(x.pilot.layout,{mode:'overlay',position:'right',placement:'edge',overlap:64,cardWidth:40,padding:24,radius:16,shadow:true,cardColor:'#ffffff'}));await rerender();renderInspector();lpFinish('Added overlapping card layout')};
