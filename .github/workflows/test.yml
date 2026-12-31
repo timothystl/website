@@ -190,6 +190,7 @@ jobs:
           export CHROME_PATH
           node test/public-page.test.mjs
           node test/workspace-browser.test.mjs
+          node --experimental-loader ./test/html-loader.mjs test/editor-typing.test.mjs
           node test/public-calendar.test.mjs
           NEWSLETTER_BROWSER=1 node --experimental-loader ./test/html-loader.mjs test/newsletter-confirmation.test.mjs
 

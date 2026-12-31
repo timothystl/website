@@ -164,19 +164,19 @@ await reload();
 // there instead of after it: "https://www." + "timothystl.org" became
 // "timothystl.orghttps://www.".
 await page.click('.ed-paper .tlcb--download');
-await page.click('#edUrl');
+await page.click('[data-in="item:0:url"]');
 await page.keyboard.type('https://www.', { delay: 15 });
 await settle(900); // longer than the 700ms debounce — the panel rebuilds mid-edit
-eq(await page.evaluate(() => { var el = document.querySelector('#edUrl'); return el.selectionStart === el.value.length && el.selectionEnd === el.value.length; }),
+eq(await page.evaluate(() => { var el = document.querySelector('[data-in="item:0:url"]'); return el.selectionStart === el.value.length && el.selectionEnd === el.value.length; }),
   true, 'the caret comes back to the end of what was already typed, not the start');
 await page.keyboard.type('timothystl.org', { delay: 15 });
-eq(await page.locator('#edUrl').inputValue(), 'https://www.timothystl.org', 'typing after the pause appends instead of scrambling the address');
+eq(await page.locator('[data-in="item:0:url"]').inputValue(), 'https://www.timothystl.org', 'typing after the pause appends instead of scrambling the address');
 // Wait for the real signal rather than guessing at the two debounces stacked
 // here (the 700ms typing-pause timer that turns this edit into a save, THEN
 // the 1500ms autosave timer that follows it) — #edSaved is what the office
 // actually watches to know an edit landed.
 await page.waitForFunction(() => (document.getElementById('edSaved') || {}).textContent.indexOf('Autosaved') === 0, null, { timeout: 8000 });
-eq(savedBlocks()[4].url, 'https://www.timothystl.org', 'and the correct address is what actually saves, not the scrambled one');
+eq(savedBlocks()[4].items[0].url, 'https://www.timothystl.org', 'and the correct address is what actually saves, not the scrambled one');
 
 group('a slow render response cannot undo what was typed after it was sent');
 await reload();
@@ -201,21 +201,21 @@ await page.route('**/ministries/api/render', async (route) => {
   await route.continue();
 });
 await page.click('.ed-paper .tlcb--download');
-await page.click('#edUrl');
+await page.click('[data-in="item:0:url"]');
 await page.evaluate(() => {
-  var el = document.querySelector('#edUrl');
+  var el = document.querySelector('[data-in="item:0:url"]');
   el.value = 'https://www.timothystl.org/a';
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 await settle(750); // past the 700ms debounce — the delayed render request is now in flight
 await page.evaluate(() => {
-  var el = document.querySelector('#edUrl');
+  var el = document.querySelector('[data-in="item:0:url"]');
   el.value = 'https://www.timothystl.org/about';
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 await page.waitForFunction(() => (document.getElementById('edSaved') || {}).textContent.indexOf('Autosaved') === 0, null, { timeout: 8000 });
-eq(await page.locator('#edUrl').inputValue(), 'https://www.timothystl.org/about', 'the field is not clobbered once the delayed, now-stale response lands');
-eq(savedBlocks()[4].url, 'https://www.timothystl.org/about', 'and the full address is what is actually saved, not a stale partial one');
+eq(await page.locator('[data-in="item:0:url"]').inputValue(), 'https://www.timothystl.org/about', 'the field is not clobbered once the delayed, now-stale response lands');
+eq(savedBlocks()[4].items[0].url, 'https://www.timothystl.org/about', 'and the full address is what is actually saved, not a stale partial one');
 await page.unroute('**/ministries/api/render');
 
 group('single-line fields do not take newlines');
